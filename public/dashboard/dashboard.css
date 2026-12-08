@@ -1,0 +1,65 @@
+:root {
+  --bg: #ffffff; --fg: #1d2129; --muted: #6b7280; --accent: #2563eb;
+  --border: #d9dde3; --surface: #f5f6f8; --danger: #dc2626; --ok: #16a34a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161a; --fg: #e6e8eb; --muted: #9aa1ab; --accent: #6ea0ff;
+    --border: #2c3038; --surface: #1d2026; --danger: #f87171; --ok: #4ade80;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.top { display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 20px; border-bottom: 1px solid var(--border); }
+h1 { font-size: 18px; margin: 0; }
+h2 { font-size: 16px; margin: 20px 0 8px; }
+nav { display: flex; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--border);
+  overflow-x: auto; background: var(--surface); }
+nav button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+  color: var(--muted); padding: 10px 14px; cursor: pointer; font: inherit; white-space: nowrap; }
+nav button.active { color: var(--accent); border-bottom-color: var(--accent); }
+main { max-width: 900px; margin: 0 auto; padding: 20px; }
+button, .btn { font: inherit; padding: 6px 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--accent); background: var(--accent); color: #fff; text-decoration: none; display: inline-block; }
+button.ghost, .btn.ghost { background: transparent; color: var(--accent); }
+button.danger { background: transparent; border-color: var(--danger); color: var(--danger); }
+button:disabled { opacity: .5; cursor: default; }
+input, select, textarea { font: inherit; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; width: 100%; }
+input[type=color] { padding: 2px; height: 34px; }
+textarea { min-height: 160px; resize: vertical; }
+textarea.code, pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+textarea.code { min-height: 280px; tab-size: 2; }
+label { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 13px; }
+label.inline { display: flex; align-items: center; gap: 8px; color: var(--fg); font-size: 15px; }
+label.inline input { width: auto; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.item { display: flex; gap: 10px; align-items: center; justify-content: space-between;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; background: var(--surface); }
+.item .meta { min-width: 0; }
+.item .name { font-weight: 600; overflow-wrap: anywhere; }
+.item .sub { color: var(--muted); font-size: 13px; word-break: break-word; }
+.item.stack { display: block; }
+.item.stack .actions { margin-top: 10px; }
+.checks { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.actions { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; }
+.badge { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 99px;
+  border: 1px solid var(--border); color: var(--muted); margin-left: 6px; font-weight: 400; }
+.badge.ok { color: var(--ok); border-color: var(--ok); }
+.badge.bad { color: var(--danger); border-color: var(--danger); }
+.error { color: var(--danger); white-space: pre-wrap; margin-top: 6px; min-height: 1em; font-size: 13px; }
+.empty, .hint { color: var(--muted); }
+pre { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+.card { border: 1px solid var(--border); border-radius: 8px; padding: 4px 14px 14px; margin-top: 16px; }
+#toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+  /* stay clear of the chat panel (360px wide + 20px margin, bottom right) on desktop widths */
+  width: max-content; max-width: clamp(220px, calc(100vw - 800px), 560px); background: var(--fg); color: var(--bg);
+  padding: 8px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+#toast.show { opacity: 1; }
+/* Phones: the buttons go below the text instead of squeezing it. */
+@media (max-width: 600px) {
+  .item { flex-wrap: wrap; }
+  .item .meta, .item .actions { flex: 1 1 100%; }
+}

@@ -1,0 +1,15 @@
+node_modules/
+/data/
+.env
+.superpowers/
+providers.json
+.obsidian/
+.claude/worktrees/
+.tmp-test/
+/examples/.data/
+
+# Local only: docs, tests, scratch files
+/docs/
+/test/
+/test.txt
+/text.tx

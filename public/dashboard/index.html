@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bảng điều khiển agent</title>
+  <link rel="stylesheet" href="/dashboard/dashboard.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Bảng điều khiển agent</h1>
+    <button id="token-btn" class="ghost">Đổi token</button>
+  </header>
+  <nav id="tabs" role="tablist">
+    <button data-tab="sessions" class="active">Sessions</button>
+    <button data-tab="widget">Chat &amp; Widget</button>
+    <button data-tab="agents">AGENTS.md</button>
+    <button data-tab="skills">Skills</button>
+    <button data-tab="mcp">MCP</button>
+    <button data-tab="models">Models</button>
+    <button data-tab="hooks">Hooks</button>
+    <button data-tab="tools">Tools</button>
+    <button data-tab="reminders">Reminders</button>
+  </nav>
+  <main id="view"></main>
+  <div id="toast" role="status"></div>
+  <script src="/dashboard/dashboard.js" defer></script>
+</body>
+</html>
