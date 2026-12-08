@@ -18,6 +18,7 @@ npm start
 4. Tab **Sessions**: tạo phòng. Tab **Chat & Widget**: tạo mã chat, chọn phòng, rồi chép link `/chat` hoặc mã nhúng widget.
 
 ## Kiến trúc
+<img width="1237" height="702" alt="image" src="https://github.com/user-attachments/assets/d2963cdc-d14f-4fe2-a4e3-3134c1669e76" />
 
 Ba tầng: `src/core` (agent) ← `src/data` (cấu hình SQLite) ← `src/server` (HTTP). Lõi không biết gì về hai tầng kia.
 
