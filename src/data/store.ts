@@ -1,11 +1,10 @@
-import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import Database from "better-sqlite3";
 import { assertSkillName } from "../core/skills/parse.ts";
 import { CODING_TOOLS, type CodingToolName, type HookModule, type McpServer, type Skill } from "../core/types.ts";
 import { hashToken, nameKey, newUserId, newUserToken } from "./ids.ts";
-import type { ChangeKind, Member, Session, SessionView, StoredModel, User, UserListItem, Widget } from "./types.ts";
+import type { ChangeKind, Member, Session, SessionView, StoredModel, User, UserListItem } from "./types.ts";
 
 type Row = Record<string, unknown>;
 
@@ -33,13 +32,8 @@ export class ConfigStore {
       CREATE TABLE IF NOT EXISTS models (
         name TEXT PRIMARY KEY, base_url TEXT NOT NULL, api_key TEXT, model_id TEXT NOT NULL,
         context_window INTEGER, max_tokens INTEGER, active INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0);
-      CREATE TABLE IF NOT EXISTS widgets (
-        id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS deleted_sessions (
         conversation_id TEXT PRIMARY KEY, slug TEXT NOT NULL, deleted_at INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS widget_sessions (
-        widget_id TEXT NOT NULL REFERENCES widgets(id) ON DELETE CASCADE, slug TEXT NOT NULL,
-        PRIMARY KEY (widget_id, slug));
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, name TEXT, name_key TEXT UNIQUE,
         note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
@@ -55,6 +49,8 @@ export class ConfigStore {
     addColumn("models", "updated_at", "INTEGER NOT NULL DEFAULT 0");
     addColumn("sessions", "title", "TEXT");
     addColumn("sessions", "owner_id", "TEXT");
+    // Chat ids (`w_...`) of earlier versions: replaced by users.
+    db.exec("DROP TABLE IF EXISTS widget_sessions; DROP TABLE IF EXISTS widgets;");
   }
 
   static open(path: string): ConfigStore {
@@ -335,12 +331,11 @@ export class ConfigStore {
     );
   }
 
-  /** Remove the session and every widget link to it at once; the session as it was, or undefined when missing. */
+  /** Remove the session and its members at once; the session as it was, or undefined when missing. */
   removeSession(slug: string): Session | undefined {
     return this.db.transaction(() => {
       const found = this.getSession(slug);
       if (found === undefined) return undefined;
-      this.db.prepare("DELETE FROM widget_sessions WHERE slug=?").run(slug);
       this.db.prepare("DELETE FROM session_members WHERE slug=?").run(slug);
       this.db.prepare("DELETE FROM sessions WHERE slug=?").run(slug);
       this.db
@@ -506,62 +501,5 @@ export class ConfigStore {
 
   removeMember(slug: string, userId: string): boolean {
     return this.db.prepare("DELETE FROM session_members WHERE slug=? AND user_id=?").run(slug, userId).changes > 0;
-  }
-
-  // widgets
-  private toWidget(r: Row): Widget {
-    const sessions = this.db
-      .prepare("SELECT slug FROM widget_sessions WHERE widget_id=? ORDER BY rowid")
-      .all(r.id) as { slug: string }[];
-    return { id: r.id as string, name: r.name as string, sessions: sessions.map((x) => x.slug), createdAt: r.created_at as number };
-  }
-
-  getWidget(id: string): Widget | undefined {
-    const r = this.db.prepare("SELECT * FROM widgets WHERE id=?").get(id) as Row | undefined;
-    return r && this.toWidget(r);
-  }
-
-  listWidgets(): Widget[] {
-    return (this.db.prepare("SELECT * FROM widgets ORDER BY created_at, id").all() as Row[]).map((r) => this.toWidget(r));
-  }
-
-  /**
-   * Create a widget limited to `sessions` (duplicates collapse). `newSessions` maps each slug to the conversation of a
-   * session that may not exist yet; those are created in the same transaction. Every other slug must exist.
-   */
-  createWidget(name: string, sessions: string[], newSessions: ReadonlyMap<string, string> = new Map()): Widget {
-    const id = `w_${randomBytes(16).toString("base64url")}`;
-    this.db.transaction(() => {
-      this.db.prepare("INSERT INTO widgets(id, name, created_at) VALUES(?,?,?)").run(id, name, Date.now());
-      this.linkSessions(id, sessions, newSessions);
-    })();
-    return this.getWidget(id) as Widget;
-  }
-
-  /** Replace the sessions of widget `id` (same rules as `createWidget`). Undefined, changing nothing, when there is no such widget. */
-  setWidgetSessions(id: string, sessions: string[], newSessions: ReadonlyMap<string, string> = new Map()): Widget | undefined {
-    if (this.getWidget(id) === undefined) return undefined;
-    this.db.transaction(() => {
-      this.db.prepare("DELETE FROM widget_sessions WHERE widget_id=?").run(id);
-      this.linkSessions(id, sessions, newSessions);
-    })();
-    return this.getWidget(id);
-  }
-
-  private linkSessions(id: string, sessions: string[], newSessions: ReadonlyMap<string, string>): void {
-    const link = this.db.prepare("INSERT INTO widget_sessions(widget_id, slug) VALUES(?,?)");
-    for (const slug of new Set(sessions)) {
-      if (this.getSession(slug) === undefined) {
-        const conversationId = newSessions.get(slug);
-        if (conversationId === undefined) throw new Error(`unknown session: ${slug}`);
-        this.createSession(slug, conversationId);
-      }
-      link.run(id, slug);
-    }
-  }
-
-  /** True if the widget existed. */
-  deleteWidget(id: string): boolean {
-    return this.db.prepare("DELETE FROM widgets WHERE id=?").run(id).changes > 0;
   }
 }

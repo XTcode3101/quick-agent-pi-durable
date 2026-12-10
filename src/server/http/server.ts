@@ -2,7 +2,6 @@ import { readFile, stat } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { cors } from "hono/cors";
 import type { App } from "../app.ts";
 import { authenticate, requireAdmin } from "./auth.ts";
 import { registerConfigRoutes } from "./config-routes.ts";
@@ -11,7 +10,8 @@ import { UnknownConversationError } from "../../core/stream/live-hub.ts";
 import { registerModelRoutes } from "./model-routes.ts";
 import { Presence } from "./presence.ts";
 import { registerSessionRoutes } from "./sessions.ts";
-import { registerWidgetRoutes, WidgetStreams } from "./widget-routes.ts";
+import { StreamRegistry } from "./streams.ts";
+import { registerUserRoutes } from "./user-routes.ts";
 
 export interface HttpAppOptions {
   /** ADMIN_TOKEN: opens everything. Every `/api/*` route needs it or a user token, as `Authorization: Bearer <token>` or `?token=<token>`. */
@@ -44,20 +44,12 @@ const TYPES: Record<string, string> = {
   ".map": "application/json; charset=utf-8",
 };
 
-/** CORS for what other origins embed: the session API, the widget and the chat core it imports. */
-const PUBLIC_CORS = cors({
-  origin: "*",
-  allowMethods: ["GET", "POST", "OPTIONS"],
-  allowHeaders: ["Authorization", "Content-Type", "Last-Event-ID"],
-  maxAge: 600,
-});
-
 export function createHttpApp(app: App, opts: HttpAppOptions): Hono {
   const hono = new Hono();
   const presence = opts.presence ?? new Presence();
   const publicDir = resolve(opts.publicDir ?? DEFAULT_PUBLIC);
-  const widgetStreams = new WidgetStreams();
-  const sessionStreams = new WidgetStreams();
+  const memberStreams = new StreamRegistry();
+  const sessionStreams = new StreamRegistry();
 
   hono.onError((err, c) => {
     if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
@@ -66,13 +58,8 @@ export function createHttpApp(app: App, opts: HttpAppOptions): Hono {
     return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
   });
 
-  // CORS before auth, so a preflight (which never carries the token) is answered.
-  hono.use("/api/sessions", PUBLIC_CORS);
-  hono.use("/api/sessions/*", PUBLIC_CORS);
-  hono.use("/widget.js", PUBLIC_CORS);
-  hono.use("/assets/chat-core.js", PUBLIC_CORS);
-  hono.use("/api/*", authenticate({ dashboardToken: opts.dashboardToken, findWidget: (id) => app.config.getWidget(id), findUser: (t) => app.config.findUserByToken(t) }));
-  // Admin-only by default: only the session routes are open to chat ids (and check the role themselves where needed).
+  hono.use("/api/*", authenticate({ dashboardToken: opts.dashboardToken, findUser: (t) => app.config.findUserByToken(t) }));
+  // Admin-only by default: only the session routes and /api/me are open to users (and check the role themselves where needed).
   const admin = requireAdmin();
   const open = (path: string) => path === "/api/sessions" || path.startsWith("/api/sessions/") || path === "/api/me";
   hono.use("/api/*", (c, next) => (open(c.req.path) ? next() : admin(c, next)));
@@ -85,8 +72,8 @@ export function createHttpApp(app: App, opts: HttpAppOptions): Hono {
   );
 
   registerConversationRoutes(hono, app);
-  registerSessionRoutes(hono, app, presence, widgetStreams, sessionStreams);
-  registerWidgetRoutes(hono, app, widgetStreams);
+  registerSessionRoutes(hono, app, presence, memberStreams, sessionStreams);
+  registerUserRoutes(hono, app, memberStreams, sessionStreams);
   registerConfigRoutes(hono, app);
   registerModelRoutes(hono, app);
   hono.all("/api/*", (c) => c.json({ error: "not found" }, 404));
@@ -121,8 +108,6 @@ export function createHttpApp(app: App, opts: HttpAppOptions): Hono {
   hono.get("/chat", (c) => serve(c, "chat/index.html"));
   hono.get("/chat/", (c) => serve(c, "chat/index.html"));
   hono.get("/chat/*", (c) => serve(c, `chat/${rest(c, "/chat/")}`));
-  hono.get("/widget.js", (c) => serve(c, "widget/widget.js"));
-  hono.get("/widget-demo", (c) => serve(c, "widget/demo.html"));
   hono.get("/assets/*", (c) => serve(c, `assets/${rest(c, "/assets/")}`));
 
   return hono;

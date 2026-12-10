@@ -48,10 +48,3 @@ export interface StoredModel extends ModelConfig {
   name: string;
   active: boolean;
 }
-
-export interface Widget {
-  id: string;
-  name: string;
-  sessions: string[];
-  createdAt: number;
-}

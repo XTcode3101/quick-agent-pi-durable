@@ -12,14 +12,11 @@ export function tokenMatches(given: string | undefined, expected: string): boole
 /** Who is calling, resolved from the presented token. */
 export type Principal =
   | { role: "admin" }
-  | { role: "widget"; widgetId: string; sessions: string[] }
   | { role: "user"; userId: string; name: string | null };
 
 export interface AuthOptions {
   /** Full access: dashboard, config APIs and every session. */
   dashboardToken: string;
-  /** A chat id (`w_...`, a widget in the code) is the other credential: it opens the sessions assigned to it, and nothing else. */
-  findWidget?: (id: string) => { id: string; sessions: string[] } | undefined;
   /** A user token: the user it belongs to. */
   findUser?: (token: string) => { id: string; name: string | null } | undefined;
 }
@@ -37,8 +34,6 @@ function resolvePrincipal(token: string, opts: AuthOptions): Principal | undefin
   if (tokenMatches(token, opts.dashboardToken)) return { role: "admin" };
   const user = token === "" ? undefined : opts.findUser?.(token);
   if (user !== undefined) return { role: "user", userId: user.id, name: user.name };
-  const widget = token === "" ? undefined : opts.findWidget?.(token);
-  if (widget !== undefined) return { role: "widget", widgetId: widget.id, sessions: [...widget.sessions] };
   return undefined;
 }
 
@@ -68,11 +63,6 @@ export function requireAdmin(): MiddlewareHandler {
     if (principalOf(c).role !== "admin") return c.json({ error: "forbidden" }, 403);
     return next();
   };
-}
-
-export function canAccessSession(p: Principal, slug: string): boolean {
-  if (p.role === "widget") return p.sessions.includes(slug);
-  return p.role === "admin";
 }
 
 /** Tokens of earlier versions: no longer accepted, but still kept away from the agent's tools. */
