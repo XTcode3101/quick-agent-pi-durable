@@ -80,13 +80,13 @@ async function main(): Promise<void> {
   const host = env.HOST ?? "0.0.0.0";
   if (!Number.isInteger(port) || port < 0 || port > 65535) fail(`PORT is not a valid port: ${env.PORT}`);
   // Removes the tokens from env, so the agent's tools cannot read them.
-  const { dashboardToken, generated, retired } = resolveTokens(env);
+  const { adminToken, generated, retired } = resolveTokens(env);
   const running = await startServer({
     port,
     host,
     dataDir: resolve(env.DATA_DIR ?? "./data"),
     workspaceDir: resolve(env.WORKSPACE_DIR ?? process.cwd()),
-    dashboardToken,
+    dashboardToken: adminToken,
   });
 
   console.log(`Listening on http://${host}:${running.port}`);
@@ -94,9 +94,9 @@ async function main(): Promise<void> {
     for (const ip of lanAddresses()) console.log(`  LAN: http://${ip}:${running.port}`);
   }
   for (const name of retired) {
-    console.warn(`${name} không còn được dùng: đặt DASHBOARD_TOKEN, và tạo mã chat trong dashboard, tab Chat & Widget`);
+    console.warn(`${name} không còn được dùng: đặt ADMIN_TOKEN, rồi cấp user trong dashboard, tab Users`);
   }
-  if (generated) console.log(`DASHBOARD_TOKEN chưa đặt, đã sinh ngẫu nhiên: ${dashboardToken}`);
+  if (generated) console.log(`ADMIN_TOKEN chưa đặt, đã sinh ngẫu nhiên: ${adminToken}`);
 
   let stopping = false;
   const stop = (signal: string) => {

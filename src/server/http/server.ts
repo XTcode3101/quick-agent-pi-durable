@@ -14,7 +14,7 @@ import { registerSessionRoutes } from "./sessions.ts";
 import { registerWidgetRoutes, WidgetStreams } from "./widget-routes.ts";
 
 export interface HttpAppOptions {
-  /** Opens everything. Every `/api/*` route needs it or a chat id, as `Authorization: Bearer <token>` or `?token=<token>`. */
+  /** ADMIN_TOKEN: opens everything. Every `/api/*` route needs it or a user token, as `Authorization: Bearer <token>` or `?token=<token>`. */
   dashboardToken: string;
   /** Static UI root; defaults to `<project>/public`. */
   publicDir?: string;
@@ -71,10 +71,11 @@ export function createHttpApp(app: App, opts: HttpAppOptions): Hono {
   hono.use("/api/sessions/*", PUBLIC_CORS);
   hono.use("/widget.js", PUBLIC_CORS);
   hono.use("/assets/chat-core.js", PUBLIC_CORS);
-  hono.use("/api/*", authenticate({ dashboardToken: opts.dashboardToken, findWidget: (id) => app.config.getWidget(id) }));
+  hono.use("/api/*", authenticate({ dashboardToken: opts.dashboardToken, findWidget: (id) => app.config.getWidget(id), findUser: (t) => app.config.findUserByToken(t) }));
   // Admin-only by default: only the session routes are open to chat ids (and check the role themselves where needed).
   const admin = requireAdmin();
-  hono.use("/api/*", (c, next) => (c.req.path === "/api/sessions" || c.req.path.startsWith("/api/sessions/") ? next() : admin(c, next)));
+  const open = (path: string) => path === "/api/sessions" || path.startsWith("/api/sessions/") || path === "/api/me";
+  hono.use("/api/*", (c, next) => (open(c.req.path) ? next() : admin(c, next)));
   hono.use(
     "/api/*",
     bodyLimit({
