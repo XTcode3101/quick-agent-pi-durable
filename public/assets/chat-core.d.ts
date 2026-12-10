@@ -71,7 +71,8 @@ export interface ChatClient {
 export interface ChatClientOptions {
   baseUrl: string;
   session: string;
-  name: string;
+  /** Sent only when given: the server names a user from its token; only the admin may pick a name. */
+  name?: string;
   token?: string;
 }
 
@@ -86,7 +87,7 @@ export interface OutboxItem {
 }
 
 export interface OutboxOptions {
-  /** The name the client sends with. */
+  /** The caller's own name (from GET /api/me): own messages are recognised by it. */
   name: string;
   /** The message could not be sent; the item stays until dropped. */
   onFailed(item: OutboxItem, err: Error & { status?: number }): void;

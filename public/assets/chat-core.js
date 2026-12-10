@@ -8,10 +8,10 @@
  *
  * Server contract (HTTP API, task 9):
  *   POST {base}/api/sessions/:slug/join                 -> { slug, conversationId }  (404 when missing: joining never creates)
- *   POST {base}/api/sessions/:slug/messages {name, content} -> 202 { submissionId }
+ *   POST {base}/api/sessions/:slug/messages {content, name?} -> 202 { submissionId }  (a user's name comes from its token)
  *   GET  {base}/api/sessions/:slug/messages/:id         -> { status: queued|placed|done|unanswered, reason?, placed }
  *   POST {base}/api/sessions/:slug/abort                -> { ok: true }
- *   GET  {base}/api/sessions/:slug/events?name=&token=  -> SSE: snapshot | entry | live | presence | reset | aborted | deleted
+ *   GET  {base}/api/sessions/:slug/events?token=&name=? -> SSE: snapshot | entry | live | presence | reset | aborted | deleted
  *
  * Entry shape (src/http/ui-entries.ts `UiEntry`): kind "user"|"agent"|"system"|"tool", `author` already set and
  * the "[name]: " prefix already stripped by the server, `createdAt` epoch ms. A tool item is sent first with
@@ -201,7 +201,8 @@ function normalizeBase(baseUrl) {
 }
 
 /**
- * @param {{ baseUrl: string; session: string; name: string; token?: string }} opts
+ * `name` is sent only when given: the server names a user itself, only the admin may pick one.
+ * @param {{ baseUrl: string; session: string; name?: string; token?: string }} opts
  * @returns {import("./chat-core").ChatClient}
  */
 export function createChatClient(opts) {
@@ -300,7 +301,7 @@ export function createChatClient(opts) {
 
   function eventsUrl() {
     const url = new URL(`${slugPath}/events`);
-    url.searchParams.set("name", name);
+    if (name) url.searchParams.set("name", name);
     if (token) url.searchParams.set("token", token);
     // EventSource only sends Last-Event-ID on its own internal retries; our
     // manual reconnects pass it as a query param too. Dedupe covers servers that ignore it.
@@ -394,7 +395,7 @@ export function createChatClient(opts) {
   /** Joining never creates, so this cannot bring back a deleted session. */
   async function probeAuth() {
     try {
-      await request(`${slugPath}/join`, { name });
+      await request(`${slugPath}/join`, {});
     } catch (err) {
       const code = /** @type {any} */ (err)?.status;
       if (closed) return;
@@ -427,13 +428,13 @@ export function createChatClient(opts) {
     },
     async join() {
       if (closed) throw new Error("client is closed");
-      await request(`${slugPath}/join`, { name });
+      await request(`${slugPath}/join`, {});
       if (!source && !retryTimer) connect();
     },
     async send(text) {
       const content = String(text ?? "");
       if (!content.trim()) return { submissionId: "" };
-      const res = await request(`${slugPath}/messages`, { name, content });
+      const res = await request(`${slugPath}/messages`, name ? { name, content } : { content });
       return { submissionId: String(res?.submissionId ?? "") };
     },
     async messageStatus(submissionId) {
