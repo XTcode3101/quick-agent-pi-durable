@@ -37,16 +37,20 @@ function resolvePrincipal(token: string, opts: AuthOptions): Principal | undefin
   return undefined;
 }
 
+/** The tokens a request presents: its bearer token, then `?token=`. */
+export function presentedTokens(c: Context): string[] {
+  const header = c.req.header("authorization");
+  const bearer = header !== undefined && /^Bearer /i.test(header) ? header.slice(7).trim() : undefined;
+  return [bearer, c.req.query("token")].filter((t): t is string => t !== undefined);
+}
+
 /**
  * Requires `Authorization: Bearer <token>` or `?token=<token>` (EventSource cannot send headers) and stores the
  * resulting Principal; 401 otherwise.
  */
 export function authenticate(opts: AuthOptions): MiddlewareHandler {
   return async (c, next) => {
-    const header = c.req.header("authorization");
-    const bearer = header !== undefined && /^Bearer /i.test(header) ? header.slice(7).trim() : undefined;
-    const candidates = [bearer, c.req.query("token")].filter((t): t is string => t !== undefined);
-    for (const token of candidates) {
+    for (const token of presentedTokens(c)) {
       const principal = resolvePrincipal(token, opts);
       if (principal !== undefined) {
         (c as Context<PrincipalEnv>).set("principal", principal);

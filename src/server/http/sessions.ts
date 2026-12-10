@@ -4,7 +4,7 @@ import type { Hono } from "hono";
 import type { App } from "../app.ts";
 import type { Session } from "../../data/types.ts";
 import { newSessionSlug } from "../../data/ids.ts";
-import { principalOf, type Principal } from "./auth.ts";
+import { presentedTokens, principalOf, type Principal } from "./auth.ts";
 import { checkContent, HttpError, jsonBody, liveStream, requireModel, submitInput } from "./conversations.ts";
 import type { Presence } from "./presence.ts";
 import { memberStreamKey, type StreamRegistry } from "./streams.ts";
@@ -13,6 +13,8 @@ export const SLUG_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 export const BAD_SLUG = "Tên session chỉ gồm chữ không dấu, số, - và _, tối đa 64 ký tự.";
 /** Shown as `[<name>]: `, so no brackets or line breaks. */
 export const NAME_RE = /^[^\[\]\r\n]{1,40}$/;
+/** Invisible, control and format characters, and spaces other than the plain one: they would let two names look alike. */
+const HIDDEN_RE = /[\p{C}\p{Zl}\p{Zp}]|(?! )\p{Zs}/u;
 const TITLE_RE = /^[^\r\n]{1,80}$/;
 export const DEFAULT_TITLE = "Cuộc chat mới";
 const NOT_FOUND = (slug: string) => `unknown session: ${slug}`;
@@ -24,7 +26,7 @@ function checkSlug(slug: unknown): string {
 
 export function checkName(name: unknown): string {
   const n = typeof name === "string" ? name.trim() : "";
-  if (!NAME_RE.test(n)) throw new HttpError(400, "Tên dài 1-40 ký tự, không chứa [ ] hay xuống dòng.");
+  if (!NAME_RE.test(n) || HIDDEN_RE.test(n)) throw new HttpError(400, "Tên dài 1-40 ký tự, không chứa [ ], xuống dòng hay ký tự ẩn.");
   return n;
 }
 
@@ -245,7 +247,9 @@ export function registerSessionRoutes(
     };
     if (!stillThere(app, session)) refuse(404, NOT_FOUND(session.slug));
     if (principal.role === "user") {
-      if (app.config.getUser(principal.userId) === undefined) refuse(401, "unauthorized");
+      // The token may have been rotated (or the user deleted) since the request was authenticated.
+      const current = presentedTokens(c).some((t) => app.config.findUserByToken(t)?.id === principal.userId);
+      if (!current) refuse(401, "unauthorized");
       else if (!app.config.isMember(session.slug, principal.userId)) refuse(404, NOT_FOUND(session.slug));
     }
     const signal = memberStream === undefined ? sessionStream.signal : AbortSignal.any([memberStream.signal, sessionStream.signal]);
