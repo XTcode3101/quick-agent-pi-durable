@@ -4,7 +4,7 @@ import Database from "better-sqlite3";
 import { assertSkillName } from "../core/skills/parse.ts";
 import { CODING_TOOLS, type CodingToolName, type HookModule, type McpServer, type Skill } from "../core/types.ts";
 import { hashToken, nameKey, newUserId, newUserToken } from "./ids.ts";
-import type { ChangeKind, Member, Session, SessionView, StoredModel, User, UserListItem } from "./types.ts";
+import type { ChangeKind, ErrorLog, Member, Session, SessionView, StoredModel, User, UserListItem } from "./types.ts";
 
 type Row = Record<string, unknown>;
 
@@ -40,6 +40,10 @@ export class ConfigStore {
       CREATE TABLE IF NOT EXISTS session_members (
         slug TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         added_at INTEGER NOT NULL, PRIMARY KEY (slug, user_id));
+      CREATE TABLE IF NOT EXISTS error_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL,
+        conversation_id TEXT, message TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS error_logs_conversation ON error_logs(conversation_id, id);
     `);
     const addColumn = (table: string, column: string, type: string) => {
       const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
@@ -501,5 +505,34 @@ export class ConfigStore {
 
   removeMember(slug: string, userId: string): boolean {
     return this.db.prepare("DELETE FROM session_members WHERE slug=? AND user_id=?").run(slug, userId).changes > 0;
+  }
+
+  // error logs
+  static readonly MAX_ERROR_LOGS = 5000;
+
+  /** Keep a report; the oldest go past `MAX_ERROR_LOGS`. */
+  addErrorLog(log: Omit<ErrorLog, "id">): void {
+    this.db
+      .prepare("INSERT INTO error_logs(at, kind, conversation_id, message) VALUES(?,?,?,?)")
+      .run(log.at, log.kind, log.conversationId, log.message);
+    this.db
+      .prepare("DELETE FROM error_logs WHERE id <= (SELECT id FROM error_logs ORDER BY id DESC LIMIT 1 OFFSET ?)")
+      .run(ConfigStore.MAX_ERROR_LOGS);
+  }
+
+  /** Newest first; only those of `conversationId` when given. */
+  listErrorLogs(opts: { conversationId?: string; limit: number }): ErrorLog[] {
+    const rows = (
+      opts.conversationId === undefined
+        ? this.db.prepare("SELECT * FROM error_logs ORDER BY id DESC LIMIT ?").all(opts.limit)
+        : this.db.prepare("SELECT * FROM error_logs WHERE conversation_id=? ORDER BY id DESC LIMIT ?").all(opts.conversationId, opts.limit)
+    ) as Row[];
+    return rows.map((r) => ({
+      id: r.id as number,
+      at: r.at as number,
+      kind: r.kind as string,
+      conversationId: (r.conversation_id as string | null) ?? null,
+      message: r.message as string,
+    }));
   }
 }

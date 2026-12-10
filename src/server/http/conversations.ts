@@ -47,7 +47,7 @@ export async function jsonBody(c: Context): Promise<Record<string, unknown>> {
 }
 
 /** Every entry of the conversation's fork-aware history, oldest first. */
-async function allEntries(conversation: Conversation): Promise<EntryRecord[]> {
+export async function allEntries(conversation: Conversation): Promise<EntryRecord[]> {
   const out: EntryRecord[] = [];
   let cursor: Cursor | undefined;
   do {

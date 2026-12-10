@@ -7,6 +7,7 @@ import { authenticate, requireAdmin } from "./auth.ts";
 import { registerConfigRoutes } from "./config-routes.ts";
 import { HttpError, registerConversationRoutes } from "./conversations.ts";
 import { UnknownConversationError } from "../../core/stream/live-hub.ts";
+import { registerLogRoutes } from "./log-routes.ts";
 import { registerModelRoutes } from "./model-routes.ts";
 import { Presence } from "./presence.ts";
 import { registerSessionRoutes } from "./sessions.ts";
@@ -74,6 +75,7 @@ export function createHttpApp(app: App, opts: HttpAppOptions): Hono {
   registerConversationRoutes(hono, app);
   registerSessionRoutes(hono, app, presence, memberStreams, sessionStreams);
   registerUserRoutes(hono, app, memberStreams, sessionStreams);
+  registerLogRoutes(hono, app);
   registerConfigRoutes(hono, app);
   registerModelRoutes(hono, app);
   hono.all("/api/*", (c) => c.json({ error: "not found" }, 404));

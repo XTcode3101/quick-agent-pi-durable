@@ -48,3 +48,13 @@ export interface StoredModel extends ModelConfig {
   name: string;
   active: boolean;
 }
+
+/** A pi-durable report, kept for the dashboard's logs. */
+export interface ErrorLog {
+  id: number;
+  at: number;
+  kind: string;
+  /** The conversation it is about, when the report names one. */
+  conversationId: string | null;
+  message: string;
+}

@@ -17,6 +17,21 @@ export interface App {
   close(): Promise<void>;
 }
 
+type HarnessReport = Parameters<NonNullable<AppOptions["onReport"]>>[0];
+
+/** The conversation a pi-durable report is about, if it names one. */
+function reportConversation(r: HarnessReport): string | null {
+  const task = "task" in r ? r.task : undefined;
+  if (task !== undefined) return String(task.conversationId);
+  if ("conversationId" in r && r.conversationId !== undefined) return String(r.conversationId);
+  return null;
+}
+
+function errorText(error: unknown): string {
+  const text = error instanceof Error ? error.message : typeof error === "string" ? error : JSON.stringify(error) ?? String(error);
+  return text.slice(0, 2000);
+}
+
 /** `dataDir` also holds `config.sqlite`. `provider` is for tests: it replaces the model configured in the store. */
 export type AppOptions = Omit<PiDurableHarnessOptions, "config" | "configDir">;
 
@@ -26,8 +41,18 @@ export async function createApp(opts: AppOptions): Promise<App> {
   const config = ConfigStore.open(join(opts.dataDir, "config.sqlite"));
   let agent: PiDurableHarness;
   try {
+    const report = opts.onReport ?? ((r) => console.warn("[pi-durable report]", r.kind, r));
     agent = await createPiDurableHarness({
       ...opts,
+      // Every report is also kept for the dashboard's logs, by conversation when it names one.
+      onReport: (r) => {
+        try {
+          config.addErrorLog({ at: Date.now(), kind: r.kind, conversationId: reportConversation(r), message: errorText(r.error) });
+        } catch (err) {
+          console.error("[app] keeping a report failed:", err);
+        }
+        report(r);
+      },
       onError,
       config: () => loadAgentConfig(config),
     });
