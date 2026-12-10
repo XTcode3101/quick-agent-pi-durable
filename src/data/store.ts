@@ -4,7 +4,8 @@ import { dirname } from "node:path";
 import Database from "better-sqlite3";
 import { assertSkillName } from "../core/skills/parse.ts";
 import { CODING_TOOLS, type CodingToolName, type HookModule, type McpServer, type Skill } from "../core/types.ts";
-import type { ChangeKind, Session, StoredModel, Widget } from "./types.ts";
+import { hashToken, nameKey, newUserId, newUserToken } from "./ids.ts";
+import type { ChangeKind, Member, Session, SessionView, StoredModel, User, UserListItem, Widget } from "./types.ts";
 
 type Row = Record<string, unknown>;
 
@@ -39,6 +40,12 @@ export class ConfigStore {
       CREATE TABLE IF NOT EXISTS widget_sessions (
         widget_id TEXT NOT NULL REFERENCES widgets(id) ON DELETE CASCADE, slug TEXT NOT NULL,
         PRIMARY KEY (widget_id, slug));
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, name TEXT, name_key TEXT UNIQUE,
+        note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS session_members (
+        slug TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        added_at INTEGER NOT NULL, PRIMARY KEY (slug, user_id));
     `);
     const addColumn = (table: string, column: string, type: string) => {
       const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
@@ -46,6 +53,8 @@ export class ConfigStore {
     };
     addColumn("skills", "env", "TEXT NOT NULL DEFAULT '{}'");
     addColumn("models", "updated_at", "INTEGER NOT NULL DEFAULT 0");
+    addColumn("sessions", "title", "TEXT");
+    addColumn("sessions", "owner_id", "TEXT");
   }
 
   static open(path: string): ConfigStore {
@@ -300,7 +309,13 @@ export class ConfigStore {
 
   // sessions
   private toSession(r: Row): Session {
-    return { slug: r.slug as string, conversationId: r.conversation_id as string, createdAt: r.created_at as number };
+    return {
+      slug: r.slug as string,
+      conversationId: r.conversation_id as string,
+      createdAt: r.created_at as number,
+      title: (r.title as string | null) ?? null,
+      ownerId: (r.owner_id as string | null) ?? null,
+    };
   }
 
   getSession(slug: string): Session | undefined {
@@ -326,6 +341,7 @@ export class ConfigStore {
       const found = this.getSession(slug);
       if (found === undefined) return undefined;
       this.db.prepare("DELETE FROM widget_sessions WHERE slug=?").run(slug);
+      this.db.prepare("DELETE FROM session_members WHERE slug=?").run(slug);
       this.db.prepare("DELETE FROM sessions WHERE slug=?").run(slug);
       this.db
         .prepare("INSERT OR REPLACE INTO deleted_sessions(conversation_id, slug, deleted_at) VALUES(?,?,?)")
@@ -341,6 +357,155 @@ export class ConfigStore {
       conversationId: r.conversation_id as string,
       deletedAt: r.deleted_at as number,
     }));
+  }
+
+  // users
+  private toUser(r: Row): User {
+    return { id: r.id as string, name: (r.name as string | null) ?? null, note: r.note as string, createdAt: r.created_at as number };
+  }
+
+  /** A new user and its token, which is returned only here: the store keeps its hash. */
+  createUser(note: string): { user: User; token: string } {
+    const token = newUserToken();
+    for (;;) {
+      const id = newUserId();
+      const done = this.db
+        .prepare("INSERT OR IGNORE INTO users(id, token_hash, note, created_at) VALUES(?,?,?,?)")
+        .run(id, hashToken(token), note, Date.now());
+      if (done.changes > 0) return { user: this.getUser(id) as User, token };
+    }
+  }
+
+  getUser(id: string): User | undefined {
+    const r = this.db.prepare("SELECT * FROM users WHERE id=?").get(id) as Row | undefined;
+    return r && this.toUser(r);
+  }
+
+  findUserByToken(token: string): User | undefined {
+    const r = this.db.prepare("SELECT * FROM users WHERE token_hash=?").get(hashToken(token)) as Row | undefined;
+    return r && this.toUser(r);
+  }
+
+  listUsers(): UserListItem[] {
+    const rows = this.db
+      .prepare(
+        "SELECT u.*, (SELECT COUNT(*) FROM sessions s WHERE s.owner_id = u.id) AS owned FROM users u ORDER BY u.created_at, u.id",
+      )
+      .all() as Row[];
+    return rows.map((r) => ({ ...this.toUser(r), ownedSessions: r.owned as number }));
+  }
+
+  setUserNote(id: string, note: string): User | undefined {
+    this.db.prepare("UPDATE users SET note=? WHERE id=?").run(note, id);
+    return this.getUser(id);
+  }
+
+  /** Names are unique by `nameKey`; the user's own current name does not count against it. */
+  setUserName(id: string, name: string): "ok" | "taken" | "missing" {
+    if (this.getUser(id) === undefined) return "missing";
+    const key = nameKey(name);
+    const other = this.db.prepare("SELECT id FROM users WHERE name_key=? AND id<>?").get(key, id);
+    if (other !== undefined) return "taken";
+    this.db.prepare("UPDATE users SET name=?, name_key=? WHERE id=?").run(name.trim(), key, id);
+    return "ok";
+  }
+
+  /** A new token for `id`; the old one stops working at once. */
+  rotateUserToken(id: string): string | undefined {
+    const token = newUserToken();
+    const done = this.db.prepare("UPDATE users SET token_hash=? WHERE id=?").run(hashToken(token), id);
+    return done.changes > 0 ? token : undefined;
+  }
+
+  /** Delete the user, the rooms it owns (as `removeSession` does) and its memberships, at once. The removed rooms, or undefined. */
+  deleteUser(id: string): Session[] | undefined {
+    return this.db.transaction(() => {
+      if (this.getUser(id) === undefined) return undefined;
+      const owned = (this.db.prepare("SELECT slug FROM sessions WHERE owner_id=? ORDER BY created_at, slug").all(id) as Row[]).map(
+        (r) => r.slug as string,
+      );
+      const removed = owned.map((slug) => this.removeSession(slug)).filter((s): s is Session => s !== undefined);
+      this.db.prepare("DELETE FROM session_members WHERE user_id=?").run(id);
+      this.db.prepare("DELETE FROM users WHERE id=?").run(id);
+      return removed;
+    })();
+  }
+
+  // rooms with members
+  /** A room owned by `ownerId`, who is also its first member. */
+  createOwnedSession(slug: string, conversationId: string, ownerId: string, title: string): Session {
+    const now = Date.now();
+    this.db.transaction(() => {
+      this.db
+        .prepare("INSERT INTO sessions(slug, conversation_id, created_at, title, owner_id) VALUES(?,?,?,?,?)")
+        .run(slug, conversationId, now, title, ownerId);
+      this.db.prepare("INSERT INTO session_members(slug, user_id, added_at) VALUES(?,?,?)").run(slug, ownerId, now);
+    })();
+    return this.getSession(slug) as Session;
+  }
+
+  setSessionTitle(slug: string, title: string): boolean {
+    return this.db.prepare("UPDATE sessions SET title=? WHERE slug=?").run(title, slug).changes > 0;
+  }
+
+  isMember(slug: string, userId: string): boolean {
+    return this.db.prepare("SELECT 1 FROM session_members WHERE slug=? AND user_id=?").get(slug, userId) !== undefined;
+  }
+
+  private static readonly VIEW_SQL = `
+    SELECT s.slug, s.title, s.owner_id, s.created_at, o.name AS owner_name,
+      (SELECT COUNT(*) FROM session_members m WHERE m.slug = s.slug) AS member_count
+    FROM sessions s LEFT JOIN users o ON o.id = s.owner_id`;
+
+  private toView(r: Row, viewer: string | undefined): SessionView {
+    const ownerId = (r.owner_id as string | null) ?? null;
+    return {
+      slug: r.slug as string,
+      title: (r.title as string | null) ?? null,
+      ownerId,
+      ownerName: (r.owner_name as string | null) ?? null,
+      isOwner: viewer !== undefined && ownerId === viewer,
+      memberCount: r.member_count as number,
+      createdAt: r.created_at as number,
+    };
+  }
+
+  /** The rooms `userId` is a member of, newest first. */
+  listSessionsFor(userId: string): SessionView[] {
+    const rows = this.db
+      .prepare(`${ConfigStore.VIEW_SQL} WHERE s.slug IN (SELECT slug FROM session_members WHERE user_id=?) ORDER BY s.created_at DESC, s.slug`)
+      .all(userId) as Row[];
+    return rows.map((r) => this.toView(r, userId));
+  }
+
+  /** Every room, for the admin, newest first. */
+  listSessionViews(): SessionView[] {
+    const rows = this.db.prepare(`${ConfigStore.VIEW_SQL} ORDER BY s.created_at DESC, s.slug`).all() as Row[];
+    return rows.map((r) => this.toView(r, undefined));
+  }
+
+  /** The owner first, then the others in the order they were added. */
+  listMembers(slug: string): Member[] {
+    const rows = this.db
+      .prepare(
+        `SELECT m.user_id, u.name, (s.owner_id = m.user_id) AS is_owner FROM session_members m
+         JOIN users u ON u.id = m.user_id JOIN sessions s ON s.slug = m.slug
+         WHERE m.slug=? ORDER BY is_owner DESC, m.added_at, m.rowid`,
+      )
+      .all(slug) as Row[];
+    return rows.map((r) => ({ userId: r.user_id as string, name: (r.name as string | null) ?? null, isOwner: r.is_owner === 1 }));
+  }
+
+  /** False when `userId` already was a member. */
+  addMember(slug: string, userId: string): boolean {
+    return (
+      this.db.prepare("INSERT OR IGNORE INTO session_members(slug, user_id, added_at) VALUES(?,?,?)").run(slug, userId, Date.now())
+        .changes > 0
+    );
+  }
+
+  removeMember(slug: string, userId: string): boolean {
+    return this.db.prepare("DELETE FROM session_members WHERE slug=? AND user_id=?").run(slug, userId).changes > 0;
   }
 
   // widgets
