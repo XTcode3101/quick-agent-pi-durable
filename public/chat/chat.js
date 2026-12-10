@@ -2,43 +2,64 @@
 // Markdown: window.marked + window.DOMPurify + window.hljs (vendor scripts, loaded with `defer` before this module).
 import { createChatClient, createOutbox } from "/assets/chat-core.js";
 
-/** Chat ids look like this; anything else (such as a mistyped dashboard token) is never sent, stored or put in the URL. */
-const CHAT_ID_RE = /^w_[a-zA-Z0-9_-]+$/;
-const BAD_ID = "Mã chat không đúng hoặc đã bị xóa.";
-const LOST_ROOM = "Phòng này đã bị xóa hoặc không còn dành cho bạn.";
+/** User tokens look like this; anything else (such as a pasted dashboard token) is never sent or stored. */
+const TOKEN_RE = /^ut_[A-Za-z0-9_-]+$/;
+/** Same rule as the server: shown as `[<name>]: `, so no brackets or line breaks. */
+const NAME_RE = /^[^\[\]\r\n]{1,40}$/;
+const BAD_TOKEN = "Token không đúng hoặc đã bị thu hồi.";
+const BAD_ADMIN = "Phiên đăng nhập dashboard đã hết. Hãy đăng nhập lại dashboard.";
+const LOST_ROOM = "Phòng này đã bị xóa hoặc bạn không còn trong phòng.";
+const BAD_NAME = "Tên dài 1-40 ký tự, không chứa [ ] hay xuống dòng.";
+const REFRESH_MS = 30_000;
 const GROUP_WINDOW_MS = 2 * 60 * 1000;
 const KEY = {
-  name: "pichat:name",
-  chatId: "pichat:chat-id",
+  userToken: "pichat:user-token",
   /** Written by the dashboard; only read here, and never copied elsewhere. */
   dashboardToken: "pichat:dashboard-token",
   theme: "pichat:theme",
 };
+/** Keys of the old chat-id flow, removed on boot. */
+const OLD_KEYS = ["pichat:chat-id", "pichat:name"];
 
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 const el = {
-  joinScreen: $("join-screen"),
-  joinForm: /** @type {HTMLFormElement} */ ($("join-form")),
-  joinIdField: $("join-id-field"),
-  joinId: /** @type {HTMLInputElement} */ ($("join-id")),
-  joinSessionField: $("join-session-field"),
-  joinSession: /** @type {HTMLSelectElement} */ ($("join-session")),
-  joinName: /** @type {HTMLInputElement} */ ($("join-name")),
-  joinError: $("join-error"),
-  joinSubmit: /** @type {HTMLButtonElement} */ ($("join-submit")),
+  loginScreen: $("login-screen"),
+  loginForm: /** @type {HTMLFormElement} */ ($("login-form")),
+  loginToken: /** @type {HTMLInputElement} */ ($("login-token")),
+  loginError: $("login-error"),
+  loginSubmit: /** @type {HTMLButtonElement} */ ($("login-submit")),
+  nameScreen: $("name-screen"),
+  nameForm: /** @type {HTMLFormElement} */ ($("name-form")),
+  nameInput: /** @type {HTMLInputElement} */ ($("name-input")),
+  nameError: $("name-error"),
+  nameCancel: /** @type {HTMLButtonElement} */ ($("name-cancel")),
+  nameSubmit: /** @type {HTMLButtonElement} */ ($("name-submit")),
   chatScreen: $("chat-screen"),
   sidebar: $("sidebar"),
   sidebarClose: $("sidebar-close"),
   backdrop: $("backdrop"),
   menu: $("menu"),
+  newRoom: /** @type {HTMLButtonElement} */ ($("new-room")),
+  roomsLabel: $("rooms-label"),
   sessionList: $("session-list"),
-  me: $("me"),
-  leave: $("leave"),
+  noRooms: $("no-rooms"),
+  me: /** @type {HTMLButtonElement} */ ($("me")),
+  logout: $("logout"),
+  idRow: $("id-row"),
+  myId: $("my-id"),
+  copyId: $("copy-id"),
+  room: $("room"),
   roomName: $("room-name"),
   roomStatus: $("room-status"),
   presence: $("presence"),
-  copyInvite: $("copy-invite"),
+  membersBtn: $("members-btn"),
   themeToggle: $("theme-toggle"),
+  lobby: $("lobby"),
+  lobbyTitle: $("lobby-title"),
+  lobbyText: $("lobby-text"),
+  lobbyNew: $("lobby-new"),
+  thread: $("thread"),
+  composerWrap: $("composer-wrap"),
   scroller: $("scroller"),
   empty: $("empty"),
   messages: $("messages"),
@@ -50,6 +71,14 @@ const el = {
   input: /** @type {HTMLTextAreaElement} */ ($("input")),
   send: /** @type {HTMLButtonElement} */ ($("send")),
   stop: /** @type {HTMLButtonElement} */ ($("stop")),
+  membersDialog: /** @type {HTMLDialogElement} */ ($("members-dialog")),
+  membersClose: $("members-close"),
+  memberList: $("member-list"),
+  addMember: /** @type {HTMLFormElement} */ ($("add-member")),
+  addMemberId: /** @type {HTMLInputElement} */ ($("add-member-id")),
+  membersError: $("members-error"),
+  deleteRoom: /** @type {HTMLButtonElement} */ ($("delete-room")),
+  leaveRoom: /** @type {HTMLButtonElement} */ ($("leave-room")),
   toast: $("toast"),
 };
 
@@ -286,14 +315,20 @@ const state = {
   client: null,
   /** Own messages of `client` without an entry yet, drawn in `pendingBox`. @type {import("../assets/chat-core").Outbox | null} */
   outbox: null,
+  /** Slug of the open room; "" in the lobby. */
   session: "",
-  name: store.get(KEY.name) || "",
-  /** What the requests carry: the chat id, or the dashboard token of an admin who opened a session from there. */
+  /** My name ("" until set): own messages are recognised by it. */
+  name: "",
+  /** My user id; null for the admin. @type {string | null} */
+  myId: null,
+  /** What the requests carry: my user token, or the dashboard token of an admin who opened a room from there. */
   token: "",
-  /** The chat id in use; "" for the admin. */
-  chatId: "",
-  /** Sessions the server lists for this token. */
-  sessions: /** @type {string[]} */ ([]),
+  /** Opened from the dashboard with its token: one room, no room management. */
+  admin: false,
+  /** Rooms I am a member of, as `GET /api/sessions` lists them. @type {any[]} */
+  rooms: [],
+  /** Slug of a room I am leaving or deleting myself: its `deleted` event is expected. */
+  leaving: "",
   /** last rendered group, for 2-minute grouping */
   group: /** @type {null | { key: string; at: number; body: HTMLElement }} */ (null),
   lastDay: "",
@@ -573,7 +608,7 @@ function flushQueue() {
 }
 
 function updateTitle() {
-  const base = state.session ? `#${state.session} · pi agent` : "Chat · pi agent";
+  const base = state.session ? `${roomTitle(currentRoom(), state.session)} · pi agent` : "Chat · pi agent";
   document.title = state.unread ? `(${state.unread}) ${base}` : base;
 }
 
@@ -795,7 +830,7 @@ el.composer.addEventListener("submit", (e) => {
 });
 
 /* ------------------------------------------------------------------ */
-/* Header: presence, status, invite, theme                             */
+/* Header: presence, status, theme                                     */
 /* ------------------------------------------------------------------ */
 
 function onPresence(p) {
@@ -827,14 +862,6 @@ function onStatus({ status }) {
   if (t) t.textContent = text;
 }
 
-el.copyInvite.addEventListener("click", async () => {
-  const url = new URL("/chat", location.origin);
-  url.searchParams.set("id", state.chatId);
-  url.searchParams.set("session", state.session);
-  const ok = await copyText(url.toString());
-  toast(ok ? "Đã sao chép link mời" : url.toString());
-});
-
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   const dark = theme === "dark";
@@ -854,28 +881,105 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
 });
 
 /* ------------------------------------------------------------------ */
+/* API                                                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * JSON request with the current token. Rejects with `{ status, serverMessage }` (the server's `error` text) on a non-2xx.
+ * @param {string} method
+ * @param {string} path
+ * @param {unknown} [body]
+ */
+async function api(method, path, body) {
+  /** @type {Record<string, string>} */
+  const headers = { Authorization: `Bearer ${state.token}` };
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    /* empty body */
+  }
+  if (!res.ok) {
+    const serverMessage = typeof data?.error === "string" ? data.error : "";
+    throw Object.assign(new Error(serverMessage || `HTTP ${res.status}`), { status: res.status, serverMessage });
+  }
+  return data;
+}
+
+const roomPath = (slug, rest = "") => `/api/sessions/${encodeURIComponent(slug)}${rest}`;
+
+function errorText(err) {
+  const e = /** @type {any} */ (err);
+  if (e?.serverMessage) return e.serverMessage;
+  if (e?.status) return `Server trả lỗi ${e.status}${e.message && !/^HTTP/.test(e.message) ? `: ${e.message}` : ""}.`;
+  return "Không kết nối được server. Kiểm tra mạng rồi thử lại.";
+}
+
+/**
+ * Handle an error that says the access is gone, not that a request failed; false for any other error.
+ * 401: the token is no longer valid. 403 and 404 (with `room`): the open room is gone for us.
+ */
+function lostAccess(err, { room = true } = {}) {
+  const status = /** @type {any} */ (err)?.status;
+  if (status === 401) signOut(state.admin ? BAD_ADMIN : BAD_TOKEN);
+  else if (room && (status === 403 || status === 404)) onSessionLost();
+  else return false;
+  return true;
+}
+
+/* ------------------------------------------------------------------ */
 /* Sidebar                                                             */
 /* ------------------------------------------------------------------ */
 
+const currentRoom = () => state.rooms.find((r) => r.slug === state.session);
+const roomTitle = (room, slug) => room?.title || slug;
+
 function renderSessions() {
   el.sessionList.replaceChildren();
-  for (const slug of state.sessions) {
+  for (const room of state.rooms) {
+    const active = room.slug === state.session;
     const item = h(
       "button",
-      { class: `session-item${slug === state.session ? " active" : ""}`, type: "button", "aria-current": slug === state.session ? "page" : null },
+      { class: `session-item${active ? " active" : ""}`, type: "button", "aria-current": active ? "page" : null, "data-slug": room.slug },
       icon("hash"),
-      h("span", { class: "label", text: slug }),
+      h("span", { class: "label", text: roomTitle(room, room.slug) }),
+      room.isOwner ? h("span", { class: "owner-star", title: "Bạn là chủ phòng", "aria-label": "chủ phòng", text: "★" }) : null,
     );
     item.addEventListener("click", () => {
       closeSidebar();
-      if (slug !== state.session) enterSession(slug);
+      if (room.slug !== state.session) enterSession(room.slug);
     });
     el.sessionList.append(item);
   }
+  el.noRooms.hidden = state.admin || state.rooms.length > 0;
 }
 
 function renderMe() {
-  el.me.replaceChildren(avatar(state.name, { small: true }), h("span", { class: "name", text: state.name }));
+  const name = state.name || "Chưa đặt tên";
+  el.me.replaceChildren(avatar(name, { small: true }), h("span", { class: "name", text: name }));
+  el.me.disabled = state.admin;
+  el.myId.textContent = state.myId ?? "";
+}
+
+/** The room header: title (the owner may click it to rename), and the members button. */
+function renderRoomHeader() {
+  const room = currentRoom();
+  const owner = Boolean(room?.isOwner) && !state.admin;
+  el.roomName.textContent = roomTitle(room, state.session);
+  el.roomName.classList.toggle("editable", owner);
+  if (owner) {
+    el.roomName.setAttribute("role", "button");
+    el.roomName.setAttribute("tabindex", "0");
+    el.roomName.title = "Bấm để đổi tên phòng";
+  } else {
+    el.roomName.removeAttribute("role");
+    el.roomName.removeAttribute("tabindex");
+    el.roomName.removeAttribute("title");
+  }
+  el.membersBtn.hidden = state.admin || !state.session;
+  updateTitle();
 }
 
 function openSidebar() {
@@ -895,10 +999,229 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeSidebar();
 });
 
-el.leave.addEventListener("click", () => {
-  disconnect();
-  showJoin({ session: state.session });
+el.logout.addEventListener("click", () => signOut());
+el.me.addEventListener("click", () => {
+  if (!state.admin) showName();
 });
+el.copyId.addEventListener("click", async () => {
+  if (!state.myId) return;
+  const ok = await copyText(state.myId);
+  toast(ok ? "Đã chép user id" : state.myId);
+});
+
+/** Rooms I am in, as the server lists them now. */
+async function loadRooms() {
+  if (state.admin || !state.token) return;
+  const token = state.token;
+  try {
+    const rooms = await api("GET", "/api/sessions");
+    if (state.token !== token) return;
+    state.rooms = Array.isArray(rooms) ? rooms : [];
+    renderSessions();
+    if (state.session) renderRoomHeader();
+  } catch (err) {
+    if (state.token === token) lostAccess(err, { room: false });
+  }
+}
+
+async function createRoom() {
+  if (state.admin) return;
+  el.newRoom.disabled = true;
+  try {
+    const room = await api("POST", "/api/sessions", {});
+    state.rooms = [room, ...state.rooms.filter((r) => r.slug !== room.slug)];
+    renderSessions();
+    closeSidebar();
+    await enterSession(room.slug);
+  } catch (err) {
+    if (!lostAccess(err, { room: false })) toast(`Không tạo được phòng: ${errorText(err)}`);
+  } finally {
+    el.newRoom.disabled = false;
+  }
+}
+
+el.newRoom.addEventListener("click", createRoom);
+el.lobbyNew.addEventListener("click", createRoom);
+
+async function renameRoom() {
+  const room = currentRoom();
+  if (!room?.isOwner || state.admin) return;
+  const input = prompt("Tên phòng mới (1-80 ký tự):", roomTitle(room, room.slug));
+  const title = input?.trim();
+  if (!title || title === room.title) return;
+  try {
+    const updated = await api("PATCH", roomPath(room.slug), { title });
+    room.title = typeof updated?.title === "string" ? updated.title : title;
+    renderSessions();
+    renderRoomHeader();
+  } catch (err) {
+    if (!lostAccess(err)) toast(errorText(err));
+  }
+}
+
+el.roomName.addEventListener("click", renameRoom);
+el.roomName.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    renameRoom();
+  }
+});
+
+/* Rooms I was added to show up on the next reload: when the tab is visible again, and every 30 s. */
+let refreshTimer = 0;
+function startRefresh() {
+  clearInterval(refreshTimer);
+  refreshTimer = window.setInterval(() => {
+    if (!el.chatScreen.isConnected) return clearInterval(refreshTimer); // the page was replaced
+    if (!document.hidden) loadRooms();
+  }, REFRESH_MS);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!el.chatScreen.isConnected || document.hidden || el.chatScreen.hidden) return;
+  loadRooms();
+});
+
+/* ------------------------------------------------------------------ */
+/* Members panel                                                       */
+/* ------------------------------------------------------------------ */
+
+function openDialog() {
+  const d = el.membersDialog;
+  if (d.open) return;
+  if (typeof d.showModal === "function") d.showModal();
+  else d.setAttribute("open", "");
+}
+
+function closeMembers() {
+  const d = el.membersDialog;
+  if (typeof d.close === "function" && d.open) d.close();
+  d.removeAttribute("open");
+}
+
+function membersError(text) {
+  el.membersError.textContent = text;
+  el.membersError.hidden = !text;
+}
+
+async function openMembers() {
+  if (state.admin || !state.session) return;
+  el.memberList.replaceChildren(h("li", { class: "member-loading", text: "Đang tải…" }));
+  el.addMember.hidden = el.deleteRoom.hidden = el.leaveRoom.hidden = true;
+  membersError("");
+  openDialog();
+  await refreshMembers();
+}
+
+async function refreshMembers() {
+  const slug = state.session;
+  if (!slug) return;
+  try {
+    const members = await api("GET", roomPath(slug, "/members"));
+    if (slug === state.session) renderMembers(Array.isArray(members) ? members : []);
+  } catch (err) {
+    if (slug === state.session && !lostAccess(err)) membersError(errorText(err));
+  }
+}
+
+function renderMembers(members) {
+  const iOwn = members.some((m) => m.isOwner && m.userId === state.myId);
+  el.memberList.replaceChildren(
+    ...members.map((m) => {
+      const name = m.name || "chưa đặt tên";
+      const remove =
+        iOwn && m.userId !== state.myId
+          ? h("button", { class: "btn btn-ghost btn-sm member-remove", type: "button", text: "Bớt", onclick: () => removeMember(m) })
+          : null;
+      return h(
+        "li",
+        { class: "member", "data-user": m.userId },
+        avatar(m.name || "?", { small: true }),
+        h(
+          "div",
+          { class: "member-info" },
+          h(
+            "div",
+            { class: "member-name" },
+            h("span", { class: m.name ? "" : "unnamed", text: name }),
+            m.isOwner ? h("span", { class: "badge owner", text: "chủ phòng" }) : null,
+            m.userId === state.myId ? h("span", { class: "badge you", text: "Bạn" }) : null,
+          ),
+          h("code", { class: "member-id", text: m.userId }),
+        ),
+        remove,
+      );
+    }),
+  );
+  el.addMember.hidden = !iOwn;
+  el.deleteRoom.hidden = !iOwn;
+  el.leaveRoom.hidden = iOwn;
+}
+
+async function removeMember(m) {
+  if (!confirm(`Bớt ${m.name || m.userId} khỏi phòng?`)) return;
+  membersError("");
+  try {
+    await api("DELETE", roomPath(state.session, `/members/${encodeURIComponent(m.userId)}`));
+  } catch (err) {
+    if (lostAccess(err, { room: false })) return;
+    membersError(errorText(err));
+  }
+  await refreshMembers();
+  loadRooms();
+}
+
+el.addMember.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const userId = el.addMemberId.value.trim();
+  if (!userId) return membersError("Nhập user id của người cần thêm.");
+  membersError("");
+  try {
+    await api("POST", roomPath(state.session, "/members"), { userId });
+    el.addMemberId.value = "";
+  } catch (err) {
+    // A 404 here is usually "Không có user này"; refreshing the list tells whether the room itself is gone.
+    if (lostAccess(err, { room: false })) return;
+    membersError(errorText(err));
+  }
+  await refreshMembers();
+  loadRooms();
+});
+
+/** Leave or delete the open room myself, then go back to the lobby. */
+async function quitRoom(request, done) {
+  const slug = state.session;
+  state.leaving = slug;
+  try {
+    await request(slug);
+  } catch (err) {
+    state.leaving = "";
+    if (!lostAccess(err)) membersError(errorText(err));
+    return;
+  }
+  state.leaving = "";
+  if (state.session !== slug) return;
+  closeMembers();
+  disconnect();
+  state.rooms = state.rooms.filter((r) => r.slug !== slug);
+  showLobby();
+  toast(done);
+  loadRooms();
+}
+
+el.leaveRoom.addEventListener("click", () => {
+  if (!confirm("Rời phòng này? Bạn sẽ không vào lại được nếu chủ phòng không thêm lại.")) return;
+  quitRoom((slug) => api("DELETE", roomPath(slug, `/members/${encodeURIComponent(state.myId ?? "")}`)), "Đã rời phòng.");
+});
+
+el.deleteRoom.addEventListener("click", () => {
+  const room = currentRoom();
+  if (!confirm(`Xóa phòng "${roomTitle(room, state.session)}"? Toàn bộ tin nhắn sẽ mất, mọi thành viên bị đưa ra.`)) return;
+  quitRoom((slug) => api("DELETE", roomPath(slug)), "Đã xóa phòng.");
+});
+
+el.membersBtn.addEventListener("click", openMembers);
+el.membersClose.addEventListener("click", closeMembers);
 
 /* ------------------------------------------------------------------ */
 /* Session lifecycle                                                   */
@@ -952,55 +1275,15 @@ function onReset() {
   });
 }
 
-/**
- * Handle an error that says the access is gone, not that a request failed; false for any other error.
- * 401: the chat id (or the dashboard token) is no longer valid. 403 and 404: this session is gone for us.
- */
-function lostAccess(err) {
-  const status = /** @type {any} */ (err)?.status;
-  if (status === 401) askForId(state.chatId ? BAD_ID : "Hãy đăng nhập lại dashboard, hoặc nhập mã chat.");
-  else if (status === 403 || status === 404) onSessionLost();
-  else return false;
-  return true;
-}
-
-/** The current session was deleted or taken from this chat id: back to the choice of the others, as the server lists them now. */
-async function onSessionLost() {
+/** The open room was deleted or I was removed from it: back to the room list, as the server lists it now. */
+function onSessionLost() {
+  const slug = state.session;
+  closeMembers();
   disconnect();
-  state.sessions = state.sessions.filter((s) => s !== state.session);
-  state.session = "";
-  forgetLinkedSession();
-  showJoin({ error: LOST_ROOM });
-  setJoinLoading(true);
-  try {
-    state.sessions = await fetchSessions();
-  } catch (err) {
-    if (/** @type {any} */ (err)?.status === 401) return lostAccess(err);
-    /* unreachable: the list from before has to do */
-  }
-  showJoin({ error: LOST_ROOM });
-}
-
-function forgetLinkedSession() {
-  const url = new URL(location.href);
-  url.searchParams.delete("session");
-  history.replaceState(null, "", url);
-}
-
-/** Slugs of the sessions this token opens. */
-async function fetchSessions() {
-  const res = await fetch("/api/sessions", { headers: { Authorization: `Bearer ${state.token}` } });
-  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
-  return (await res.json()).map((s) => s.slug);
-}
-
-/** Drop the rejected token and ask for a chat id. */
-function askForId(error) {
-  disconnect();
-  if (state.chatId && store.get(KEY.chatId) === state.chatId) store.set(KEY.chatId, "");
-  state.token = state.chatId = "";
-  state.sessions = [];
-  showJoin({ error });
+  state.rooms = state.rooms.filter((r) => r.slug !== slug);
+  showLobby({ lost: true });
+  toast(LOST_ROOM);
+  loadRooms();
 }
 
 function disconnect() {
@@ -1010,23 +1293,22 @@ function disconnect() {
   state.client = null;
 }
 
-/**
- * Join `slug` as `state.name`. Rejects with the client error.
- */
+/** Join `slug`. Rejects with the client error; null when a later `enterSession` took over. */
 async function connect(slug) {
   disconnect();
-  const client = createChatClient({ baseUrl: location.origin, session: slug, name: state.name, token: state.token });
+  // A user is named by the server from its token; the admin is online and sends as "admin".
+  const client = createChatClient({ baseUrl: location.origin, session: slug, token: state.token, ...(state.admin ? { name: "admin" } : {}) });
   client.on("message", onMessage);
   client.on("reset", onReset);
   client.on("live", onLive);
   client.on("deleted", () => {
-    if (state.client === client) onSessionLost();
+    if (state.client === client && state.leaving !== slug) onSessionLost();
   });
   client.on("presence", onPresence);
   client.on("status", onStatus);
   client.on("error", (err) => {
     if (state.client !== client) return;
-    // SSE auth failure (id deleted, token changed): the client has stopped reconnecting.
+    // SSE auth failure (token rotated): the client has stopped reconnecting.
     if (lostAccess(err)) return;
     if (err && !("retryInMs" in err)) console.warn("[chat]", err);
   });
@@ -1064,123 +1346,213 @@ async function enterSession(slug, { fallback = true } = {}) {
   const prev = state.session;
   resetThread();
   state.session = slug;
-  el.roomName.textContent = slug;
+  showRoomView(true);
+  renderRoomHeader();
+  renderSessions();
   onStatus({ status: "connecting" });
-  showChat();
   try {
     if (!(await connect(slug))) return; // superseded by a later enterSession
-    renderSessions();
-    syncUrl();
-    updateTitle();
+    setSessionInUrl(slug);
     el.input.focus();
   } catch (err) {
     if (lostAccess(err)) return;
     toast(errorText(err));
     if (fallback && prev && prev !== slug) enterSession(prev, { fallback: false });
-    else showJoin({ session: slug, error: errorText(err) });
+    else showLobby();
   }
 }
 
-function errorText(err) {
-  const status = /** @type {any} */ (err)?.status;
-  if (status === 400) return "Tên không hợp lệ.";
-  if (status) return `Server trả lỗi ${status}${err.message && !/^HTTP/.test(err.message) ? `: ${err.message}` : ""}.`;
-  return "Không kết nối được server. Kiểm tra mạng rồi thử lại.";
-}
-
-/** The address bar holds a link that can be opened again: the chat id and the session, never the dashboard token. */
-function syncUrl() {
+/** The address bar holds the open room, never a token. */
+function setSessionInUrl(slug) {
   const url = new URL(location.href);
-  url.searchParams.set("session", state.session);
-  if (state.chatId) url.searchParams.set("id", state.chatId);
-  url.searchParams.delete("name");
+  if (slug) url.searchParams.set("session", slug);
+  else url.searchParams.delete("session");
   history.replaceState(null, "", url);
-}
-
-/** Get the sessions this token opens, then enter the one in the link or the only one; otherwise let the person choose. */
-async function openRooms() {
-  if (state.chatId && !CHAT_ID_RE.test(state.chatId)) return askForId(BAD_ID);
-  setJoinLoading(true);
-  try {
-    state.sessions = await fetchSessions();
-  } catch (err) {
-    if (!lostAccess(err)) showJoin({ error: errorText(err) });
-    return;
-  }
-  if (state.chatId) store.set(KEY.chatId, state.chatId);
-  const wanted = new URL(location.href).searchParams.get("session") || "";
-  const unlisted = wanted && !state.sessions.includes(wanted);
-  if (unlisted) forgetLinkedSession();
-  if (!state.sessions.length) {
-    return showJoin({ error: state.chatId ? "Mã chat này chưa có phòng nào." : "Chưa có phòng nào. Hãy tạo session trong dashboard." });
-  }
-  if (unlisted) return showJoin({ error: LOST_ROOM });
-  const slug = wanted || (state.sessions.length === 1 ? state.sessions[0] : "");
-  if (slug && state.name) return enterSession(slug);
-  showJoin({ session: slug });
 }
 
 /* ------------------------------------------------------------------ */
 /* Screens                                                             */
 /* ------------------------------------------------------------------ */
 
+function showScreen(which) {
+  el.loginScreen.hidden = which !== "login";
+  el.nameScreen.hidden = which !== "name";
+  el.chatScreen.hidden = which !== "chat";
+}
+
+/** Room view (thread + composer) or the lobby (no room open). */
+function showRoomView(on) {
+  el.lobby.hidden = on;
+  el.thread.hidden = !on;
+  el.composerWrap.hidden = !on;
+  el.room.hidden = !on;
+  el.presence.hidden = !on;
+  if (!on) el.membersBtn.hidden = true;
+}
+
+function showLobby({ lost = false } = {}) {
+  disconnect();
+  resetThread();
+  state.session = "";
+  setSessionInUrl("");
+  showRoomView(false);
+  el.lobbyTitle.textContent = lost ? "Không còn phòng này" : "Chưa chọn phòng";
+  el.lobbyText.textContent = state.admin
+    ? lost
+      ? LOST_ROOM
+      : "Mở phòng từ dashboard."
+    : lost
+      ? `${LOST_ROOM} Chọn phòng khác hoặc tạo phòng mới.`
+      : "Chọn một phòng trong danh sách, hoặc tạo phòng mới.";
+  el.lobbyNew.hidden = state.admin;
+  renderSessions();
+  updateTitle();
+}
+
 function showChat() {
-  el.joinScreen.hidden = true;
-  el.chatScreen.hidden = false;
-  el.copyInvite.hidden = !state.chatId; // the admin has no link to give away: those are in the dashboard
+  showScreen("chat");
+  // The admin came for one room: no room list, no rename, no user id, no log out.
+  for (const node of [el.newRoom, el.roomsLabel, el.sessionList, el.idRow, el.logout]) node.hidden = state.admin;
   renderMe();
   renderSessions();
   autosize();
 }
 
-/** The form asks for what is missing: the chat id while there are no sessions to enter, a session when there is a choice, the name. */
-function showJoin({ session = "", error = "" } = {}) {
-  const needId = !state.token || (Boolean(state.chatId) && !state.sessions.length);
-  el.chatScreen.hidden = true;
-  el.joinScreen.hidden = false;
-  el.joinIdField.hidden = !needId;
-  el.joinId.value = state.chatId;
-  el.joinSession.replaceChildren(...state.sessions.map((s) => h("option", { value: s, text: s })));
-  if (session) el.joinSession.value = session;
-  // After losing a session the one that is left is named too, so nobody enters it unaware.
-  el.joinSessionField.hidden = state.sessions.length < (error ? 1 : 2);
-  el.joinName.value = state.name || el.joinName.value;
-  el.joinError.textContent = error;
-  el.joinError.hidden = !error;
-  setJoinLoading(false);
-  const focus = needId ? el.joinId : !el.joinName.value ? el.joinName : el.joinSessionField.hidden ? el.joinSubmit : el.joinSession;
-  requestAnimationFrame(() => focus.focus());
-  updateTitle();
+function showLogin(error = "") {
+  closeMembers();
+  showScreen("login");
+  el.loginError.textContent = error;
+  el.loginError.hidden = !error;
+  setLoading(el.loginSubmit, false);
+  requestAnimationFrame(() => el.loginToken.focus());
+  document.title = "Chat · pi agent";
 }
 
-function setJoinLoading(on) {
-  el.joinSubmit.disabled = on;
-  el.joinSubmit.classList.toggle("is-loading", on);
+/** Ask for my name: the first time (no way back), or from the sidebar to rename (with Hủy). */
+function showName(error = "") {
+  closeSidebar();
+  showScreen("name");
+  el.nameInput.value = state.name;
+  el.nameCancel.hidden = !state.name;
+  el.nameError.textContent = error;
+  el.nameError.hidden = !error;
+  setLoading(el.nameSubmit, false);
+  requestAnimationFrame(() => el.nameInput.focus());
 }
 
-el.joinForm.addEventListener("submit", (e) => {
+function setLoading(button, on) {
+  button.disabled = on;
+  button.classList.toggle("is-loading", on);
+}
+
+/** Forget the token (an admin's dashboard token stays where the dashboard keeps it) and go to the login screen. */
+function signOut(error = "") {
+  disconnect();
+  clearInterval(refreshTimer);
+  if (!state.admin) store.set(KEY.userToken, "");
+  Object.assign(state, { token: "", admin: false, rooms: [], session: "", name: "", myId: null, leaving: "" });
+  resetThread();
+  setSessionInUrl("");
+  el.loginToken.value = "";
+  showLogin(error);
+}
+
+el.loginForm.addEventListener("submit", (e) => {
   e.preventDefault();
-  const name = el.joinName.value.trim();
-  el.joinId.removeAttribute("aria-invalid");
-  el.joinName.removeAttribute("aria-invalid");
-  const fail = (input, msg) => {
-    input.setAttribute("aria-invalid", "true");
-    input.focus();
-    el.joinError.textContent = msg;
-    el.joinError.hidden = false;
-  };
-  if (!el.joinIdField.hidden) {
-    const id = el.joinId.value.trim();
-    if (!CHAT_ID_RE.test(id)) return fail(el.joinId, id ? BAD_ID : "Nhập mã chat.");
-    state.token = state.chatId = id;
+  const token = el.loginToken.value.trim();
+  el.loginToken.removeAttribute("aria-invalid");
+  if (!TOKEN_RE.test(token)) {
+    el.loginToken.setAttribute("aria-invalid", "true");
+    el.loginToken.focus();
+    el.loginError.textContent = token ? "Token không đúng dạng (bắt đầu bằng ut_)." : "Nhập token của bạn.";
+    el.loginError.hidden = false;
+    return;
   }
-  if (!name || name.length > 40) return fail(el.joinName, "Nhập tên của bạn (tối đa 40 ký tự).");
-  state.name = name;
-  store.set(KEY.name, name);
-  el.joinError.hidden = true;
-  if (el.joinSession.value) enterSession(el.joinSession.value);
-  else openRooms();
+  el.loginError.hidden = true;
+  start(token);
 });
+
+el.nameForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = el.nameInput.value.trim();
+  el.nameInput.removeAttribute("aria-invalid");
+  const fail = (msg) => {
+    el.nameInput.setAttribute("aria-invalid", "true");
+    el.nameInput.focus();
+    el.nameError.textContent = msg;
+    el.nameError.hidden = false;
+  };
+  if (!NAME_RE.test(name)) return fail(BAD_NAME);
+  if (name === state.name) return backToChat(false);
+  setLoading(el.nameSubmit, true);
+  let me;
+  try {
+    me = await api("PUT", "/api/me", { name });
+  } catch (err) {
+    setLoading(el.nameSubmit, false);
+    if (!lostAccess(err, { room: false })) fail(errorText(err));
+    return;
+  }
+  setLoading(el.nameSubmit, false);
+  const first = !state.name;
+  state.name = typeof me?.name === "string" ? me.name : name;
+  if (first) openApp();
+  else backToChat(true);
+});
+
+el.nameCancel.addEventListener("click", () => backToChat(false));
+
+/** After renaming: own messages and presence go by the name, so the open room is joined again under the new one. */
+function backToChat(renamed) {
+  showChat();
+  if (renamed && state.session) enterSession(state.session);
+}
+
+/** Log in with a user token: who am I, then the name form or the rooms. */
+async function start(token) {
+  state.token = token;
+  state.admin = false;
+  setLoading(el.loginSubmit, true);
+  let me;
+  try {
+    me = await api("GET", "/api/me");
+  } catch (err) {
+    if (lostAccess(err, { room: false })) return;
+    el.loginToken.value = token; // the server is unreachable: keep it for another try
+    showLogin(errorText(err));
+    return;
+  }
+  store.set(KEY.userToken, token);
+  state.myId = me?.id ?? null;
+  state.name = me?.name ?? "";
+  if (!state.name) return showName();
+  openApp();
+}
+
+/** The chat screen: the room list, then the room in the link if I am in it. */
+async function openApp() {
+  const wanted = new URL(location.href).searchParams.get("session") || "";
+  showChat();
+  showLobby();
+  startRefresh();
+  if (wanted) setSessionInUrl(wanted); // showLobby dropped it; keep it until the list says
+  await loadRooms();
+  if (!state.token) return; // signed out meanwhile
+  if (!wanted) return;
+  if (state.rooms.some((r) => r.slug === wanted)) enterSession(wanted);
+  else {
+    setSessionInUrl("");
+    showLobby({ lost: true });
+    toast(LOST_ROOM);
+  }
+}
+
+/** "Mở chat" in the dashboard: that one room, with the admin's own login. */
+function enterAsAdmin(token, slug) {
+  Object.assign(state, { token, admin: true, myId: null, name: "admin", rooms: [] });
+  showChat();
+  enterSession(slug);
+}
 
 /* ------------------------------------------------------------------ */
 /* Boot                                                                */
@@ -1188,19 +1560,26 @@ el.joinForm.addEventListener("submit", (e) => {
 
 function boot() {
   applyTheme(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
-  const params = new URL(location.href).searchParams;
-  const urlName = (params.get("name") || "").trim();
-  if (urlName && urlName.length <= 40) {
-    state.name = urlName;
-    store.set(KEY.name, urlName);
+  for (const key of OLD_KEYS) store.set(key, "");
+  const url = new URL(location.href);
+  const linkToken = (url.searchParams.get("token") || "").trim();
+  if (url.searchParams.has("token")) {
+    url.searchParams.delete("token");
+    history.replaceState(null, "", url);
   }
-  const urlId = (params.get("id") || "").trim();
-  // "Mở chat" in the dashboard: a session without an id, opened with the admin's own login.
-  const dashboardToken = !urlId && params.get("session") ? store.get(KEY.dashboardToken) : null;
-  if (!dashboardToken) state.chatId = urlId || store.get(KEY.chatId) || "";
-  state.token = dashboardToken || state.chatId;
-  if (state.token) openRooms();
-  else showJoin();
+  if (linkToken) {
+    if (!TOKEN_RE.test(linkToken)) return showLogin("Link không chứa token hợp lệ. Hãy dán token của bạn.");
+    store.set(KEY.userToken, linkToken);
+  }
+  const userToken = store.get(KEY.userToken) || "";
+  const session = url.searchParams.get("session") || "";
+  if (!userToken && session) {
+    const dashboardToken = store.get(KEY.dashboardToken);
+    if (dashboardToken) return enterAsAdmin(dashboardToken, session);
+  }
+  if (TOKEN_RE.test(userToken)) return start(userToken);
+  store.set(KEY.userToken, "");
+  showLogin();
 }
 
 boot();

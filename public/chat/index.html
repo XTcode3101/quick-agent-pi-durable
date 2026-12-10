@@ -39,38 +39,54 @@
       <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10" /></symbol>
       <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></symbol>
       <symbol id="i-logout" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11" /></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.2A6.5 6.5 0 0 1 21.5 20" /></symbol>
       <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></symbol>
     </svg>
 
-    <!-- Join screen -->
-    <section id="join-screen" class="join" hidden>
-      <form id="join-form" class="join-card" novalidate>
+    <!-- Login screen -->
+    <section id="login-screen" class="join" hidden>
+      <form id="login-form" class="join-card" novalidate>
         <div class="join-logo" aria-hidden="true"><svg><use href="#i-spark" /></svg></div>
-        <h1 class="join-title">Vào phòng chat</h1>
-        <p class="join-sub">Trò chuyện cùng agent và mọi người trong cùng một phòng.</p>
-
-        <label class="field" id="join-id-field" hidden>
-          <span class="field-label">Mã chat</span>
-          <input id="join-id" name="id" autocomplete="off" spellcheck="false" placeholder="w_..." />
-          <span class="field-hint">Người quản lý gửi mã này cho bạn. Mã được lưu trên trình duyệt này.</span>
-        </label>
-
-        <label class="field" id="join-session-field" hidden>
-          <span class="field-label">Phòng chat</span>
-          <select id="join-session" name="session"></select>
-        </label>
+        <h1 class="join-title">Đăng nhập</h1>
+        <p class="join-sub">Trò chuyện cùng agent và mọi người trong phòng của bạn.</p>
 
         <label class="field">
-          <span class="field-label">Tên của bạn</span>
-          <input id="join-name" name="name" autocomplete="nickname" placeholder="vd: alice" maxlength="40" required />
+          <span class="field-label">Token</span>
+          <input id="login-token" name="token" autocomplete="off" spellcheck="false" placeholder="ut_..." />
+          <span class="field-hint">Người quản lý gửi token này cho bạn. Token được lưu trên trình duyệt này, đừng gửi cho người khác.</span>
         </label>
 
-        <p id="join-error" class="join-error" role="alert" hidden></p>
+        <p id="login-error" class="join-error" role="alert" hidden></p>
 
-        <button id="join-submit" class="btn btn-primary btn-block" type="submit">
-          <span class="btn-label">Vào phòng</span>
+        <button id="login-submit" class="btn btn-primary btn-block" type="submit">
+          <span class="btn-label">Đăng nhập</span>
           <span class="spinner" aria-hidden="true"></span>
         </button>
+      </form>
+    </section>
+
+    <!-- Name screen -->
+    <section id="name-screen" class="join" hidden>
+      <form id="name-form" class="join-card" novalidate>
+        <div class="join-logo" aria-hidden="true"><svg><use href="#i-spark" /></svg></div>
+        <h1 class="join-title">Tên của bạn</h1>
+        <p class="join-sub">Mọi người trong phòng thấy tên này. Không được trùng tên người khác.</p>
+
+        <label class="field">
+          <span class="field-label">Tên</span>
+          <input id="name-input" name="name" autocomplete="nickname" placeholder="vd: Lan" maxlength="40" required />
+        </label>
+
+        <p id="name-error" class="join-error" role="alert" hidden></p>
+
+        <div class="join-actions">
+          <button id="name-cancel" class="btn btn-ghost" type="button" hidden>Hủy</button>
+          <button id="name-submit" class="btn btn-primary" type="submit">
+            <span class="btn-label">Lưu tên</span>
+            <span class="spinner" aria-hidden="true"></span>
+          </button>
+        </div>
       </form>
     </section>
 
@@ -86,13 +102,24 @@
             <svg><use href="#i-x" /></svg>
           </button>
         </div>
-        <div class="sidebar-section">Phòng chat</div>
+        <button id="new-room" class="btn btn-ghost btn-sm new-room" type="button"><svg><use href="#i-plus" /></svg>Phòng mới</button>
+        <div id="rooms-label" class="sidebar-section">Phòng chat</div>
         <nav id="session-list" class="session-list"></nav>
+        <p id="no-rooms" class="no-rooms" hidden>Chưa có phòng nào. Tạo phòng mới, hoặc gửi user id của bạn cho người muốn mời bạn.</p>
         <div class="sidebar-foot">
-          <div id="me" class="me"></div>
-          <button id="leave" class="icon-btn" type="button" aria-label="Đổi tên / rời phòng" title="Đổi tên / rời phòng">
-            <svg><use href="#i-logout" /></svg>
-          </button>
+          <div class="me-row">
+            <button id="me" class="me" type="button" title="Đổi tên"></button>
+            <button id="logout" class="icon-btn" type="button" aria-label="Đăng xuất" title="Đăng xuất">
+              <svg><use href="#i-logout" /></svg>
+            </button>
+          </div>
+          <div id="id-row" class="id-row">
+            <span class="id-label">User id</span>
+            <code id="my-id" class="my-id"></code>
+            <button id="copy-id" class="icon-btn sm" type="button" aria-label="Chép user id" title="Chép user id">
+              <svg><use href="#i-copy" /></svg>
+            </button>
+          </div>
         </div>
       </aside>
       <div id="backdrop" class="backdrop" hidden></div>
@@ -102,14 +129,14 @@
           <button id="menu" class="icon-btn menu-btn" type="button" aria-label="Mở thanh bên">
             <svg><use href="#i-menu" /></svg>
           </button>
-          <div class="room">
+          <div id="room" class="room">
             <div class="room-name"><svg class="room-hash"><use href="#i-hash" /></svg><span id="room-name"></span></div>
             <div id="room-status" class="room-status"><span class="dot"></span><span class="room-status-text">Đang kết nối…</span></div>
           </div>
           <div class="topbar-actions">
             <div id="presence" class="presence" aria-label="Đang online"></div>
-            <button id="copy-invite" class="btn btn-ghost btn-sm" type="button" title="Sao chép link mời">
-              <svg><use href="#i-link" /></svg><span class="hide-sm">Mời</span>
+            <button id="members-btn" class="btn btn-ghost btn-sm" type="button" title="Thành viên">
+              <svg><use href="#i-users" /></svg><span class="hide-sm">Thành viên</span>
             </button>
             <button id="theme-toggle" class="icon-btn" type="button" aria-label="Chuyển sáng/tối" title="Chuyển sáng/tối">
               <svg class="i-sun"><use href="#i-sun" /></svg><svg class="i-moon"><use href="#i-moon" /></svg>
@@ -117,7 +144,14 @@
           </div>
         </header>
 
-        <div class="thread">
+        <div id="lobby" class="lobby" hidden>
+          <div class="empty-icon" aria-hidden="true"><svg><use href="#i-spark" /></svg></div>
+          <h2 id="lobby-title">Chưa chọn phòng</h2>
+          <p id="lobby-text">Chọn một phòng trong danh sách, hoặc tạo phòng mới.</p>
+          <button id="lobby-new" class="btn btn-primary" type="button"><svg><use href="#i-plus" /></svg>Phòng mới</button>
+        </div>
+
+        <div id="thread" class="thread">
           <div id="scroller" class="scroller">
             <div class="thread-inner">
               <div id="empty" class="empty" hidden>
@@ -132,7 +166,7 @@
           <button id="jump" class="jump" type="button" hidden>Tin mới <svg><use href="#i-down" /></svg></button>
         </div>
 
-        <footer class="composer-wrap">
+        <footer id="composer-wrap" class="composer-wrap">
           <div id="typing" class="typing" hidden>
             <span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
             <span id="typing-text">Agent đang trả lời…</span>
@@ -150,6 +184,24 @@
         </footer>
       </main>
     </div>
+
+    <!-- Members panel -->
+    <dialog id="members-dialog" class="dialog" aria-labelledby="members-title">
+      <div class="dialog-head">
+        <h2 id="members-title">Thành viên</h2>
+        <button id="members-close" class="icon-btn" type="button" aria-label="Đóng"><svg><use href="#i-x" /></svg></button>
+      </div>
+      <ul id="member-list" class="member-list"></ul>
+      <form id="add-member" class="add-member" novalidate hidden>
+        <input id="add-member-id" autocomplete="off" spellcheck="false" placeholder="User id, vd: u_ab12cd34" aria-label="User id cần thêm" />
+        <button class="btn btn-primary btn-sm" type="submit">Thêm</button>
+      </form>
+      <p id="members-error" class="join-error" role="alert" hidden></p>
+      <div class="dialog-foot">
+        <button id="delete-room" class="btn btn-danger btn-sm" type="button" hidden>Xóa phòng</button>
+        <button id="leave-room" class="btn btn-ghost btn-sm" type="button" hidden>Rời phòng</button>
+      </div>
+    </dialog>
 
     <div id="toast" class="toast" role="status" hidden></div>
   </body>

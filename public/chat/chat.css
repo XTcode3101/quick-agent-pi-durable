@@ -471,11 +471,17 @@ kbd {
 
 .sidebar-foot {
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 10px 2px 0;
+  border-top: 1px solid var(--border);
+}
+
+.me-row {
+  display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 10px;
-  padding: 10px 6px 0;
-  border-top: 1px solid var(--border);
 }
 
 .me {
@@ -484,8 +490,22 @@ kbd {
   display: flex;
   align-items: center;
   gap: 10px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg);
   font-size: 14px;
   font-weight: 550;
+  text-align: left;
+}
+
+.me:not(:disabled):hover {
+  background: var(--bg-sunken);
+}
+
+.me:disabled {
+  cursor: default;
 }
 
 .me .name {
@@ -1434,6 +1454,231 @@ kbd {
   font-weight: 550;
   box-shadow: var(--shadow-lg);
   animation: rise 0.2s var(--ease);
+}
+
+/* ---------- Users and rooms ---------- */
+
+.join-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.join-actions .btn-primary {
+  flex: 1;
+}
+
+.new-room {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.new-room svg {
+  color: var(--accent);
+}
+
+.owner-star {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--warn);
+}
+
+.no-rooms {
+  flex: 1;
+  margin: 4px 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.id-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.id-label {
+  flex-shrink: 0;
+}
+
+.my-id,
+.member-id {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--fg-soft);
+}
+
+.my-id {
+  flex: 1;
+}
+
+.icon-btn.sm {
+  width: 28px;
+  height: 28px;
+}
+
+.icon-btn.sm svg {
+  width: 15px;
+  height: 15px;
+}
+
+#room-name.editable {
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+#room-name.editable:hover {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.lobby {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 16px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.lobby h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  font-weight: 650;
+  color: var(--fg);
+}
+
+.lobby p {
+  max-width: 380px;
+  margin: 0 0 18px;
+  font-size: 14px;
+}
+
+.btn-danger {
+  background: var(--danger);
+  color: #fff;
+}
+
+.btn-danger:hover {
+  filter: brightness(1.08);
+}
+
+.dialog {
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: var(--shadow-lg);
+}
+
+.dialog::backdrop {
+  background: rgba(10, 12, 16, 0.4);
+  backdrop-filter: blur(2px);
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.dialog-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.member-list {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.member,
+.member-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.member:hover {
+  background: var(--bg-soft);
+}
+
+.member-loading {
+  color: var(--muted);
+}
+
+.member-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.member-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 550;
+}
+
+.member-name .unnamed {
+  font-style: italic;
+  color: var(--muted);
+}
+
+.badge.owner {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+}
+
+.add-member {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.add-member input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.add-member input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 /* ---------- Responsive ---------- */
