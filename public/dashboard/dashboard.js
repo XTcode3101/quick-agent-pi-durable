@@ -48,7 +48,7 @@
     return login;
   }
 
-  // Only the dashboard token opens this route; /api/sessions would also answer a chat id.
+  // Only ADMIN_TOKEN opens this route; /api/sessions would also answer a user token.
   async function checkToken(token) {
     const res = await fetch("/api/tools", { headers: { Authorization: "Bearer " + token } });
     if (refused(res.status)) throw refusal(res.status);
@@ -68,12 +68,10 @@
 
   /** Ask for a token and keep it once it is checked. */
   async function askToken() {
-    const token = (window.prompt("Nhập mật khẩu dashboard (DASHBOARD_TOKEN)") || "").trim();
+    const token = (window.prompt("Nhập mật khẩu dashboard (ADMIN_TOKEN)") || "").trim();
     if (!token) throw Object.assign(refusal(401), { cancelled: true });
     await checkToken(token);
     localStorage.setItem(TOKEN_KEY, token);
-    // The open chat box still holds the old token. Never settle: callers must not retry while the page unloads.
-    if (boxToken && boxToken !== token) { location.reload(); return new Promise(() => {}); }
     return token;
   }
 
@@ -97,26 +95,6 @@
     return data;
   }
 
-  // Chat box: added once, after the login. Joining never creates a session, so its session is created first.
-  let boxToken = ""; // the token the mounted box holds
-  let mounting = null;
-  async function mountChat() {
-    try {
-      await api("POST", "/api/sessions", { slug: "dashboard" });
-      boxToken = await login;
-      const s = document.createElement("script");
-      s.src = "/widget.js";
-      s.dataset.widgetId = boxToken;
-      s.dataset.session = "dashboard";
-      s.dataset.name = "admin";
-      s.dataset.title = "Chat thử";
-      document.body.append(s);
-    } catch (e) {
-      mounting = null; // the next tab tries again
-      toast("Không mở được khung chat thử: " + e.message);
-    }
-  }
-
   const enc = encodeURIComponent;
   const errBox = () => h("div", { class: "error" });
   function showErr(box, e) { box.textContent = e && e.message ? e.message : String(e); }
@@ -135,27 +113,42 @@
   }
 
   function badge(text, kind) { return h("span", { class: "badge" + (kind ? " " + kind : "") }, text); }
+  const when = (ms) => new Date(ms).toLocaleString("vi-VN");
+  async function copyText(text, what) {
+    try { await navigator.clipboard.writeText(text); toast("Đã chép " + what); }
+    catch { window.prompt("Hãy nhấn Ctrl+C để chép " + what, text); }
+  }
+
+  // ---------- Log of one room (dialog over any tab) ----------
+  function closeLog() { document.getElementById("log-panel")?.remove(); }
+  async function openLog(slug, title) {
+    closeLog();
+    const body = h("div", {}, "Đang tải...");
+    const panel = h("div", { id: "log-panel", class: "overlay", onclick: (e) => { if (e.target === panel) closeLog(); } },
+      h("div", { class: "dialog", role: "dialog", "aria-label": "Log " + slug },
+        h("div", { class: "dialog-head" }, h("h2", {}, "Log: " + (title || slug)),
+          h("button", { class: "ghost", onclick: closeLog }, "Đóng")),
+        h("p", { class: "hint" }, "Lỗi model, lỗi tool (từ lịch sử chat) và báo lỗi của pi-durable của phòng " + slug + ". Mới nhất ở trên."),
+        body));
+    document.body.append(panel);
+    try {
+      const d = await api("GET", "/api/sessions/" + enc(slug) + "/logs");
+      const items = arr(d && d.items, "GET /api/sessions/:slug/logs", ["at", "source", "kind", "message"]);
+      body.replaceChildren(items.length
+        ? h("table", { class: "logs" },
+          h("thead", {}, h("tr", {}, h("th", {}, "Thời gian"), h("th", {}, "Nguồn"), h("th", {}, "Loại"), h("th", {}, "Nội dung"))),
+          h("tbody", {}, items.map((it) => h("tr", {},
+            h("td", { class: "nowrap" }, when(it.at)), h("td", {}, badge(it.source, it.source === "system" ? "bad" : "")),
+            h("td", {}, it.kind), h("td", { class: "msg" }, it.message)))))
+        : h("p", { class: "empty" }, "Chưa có lỗi nào."));
+    } catch (e) { const b = errBox(); showErr(b, e); body.replaceChildren(b); }
+  }
 
   // ---------- Sessions ----------
   async function renderSessions(root) {
-    const slugInput = h("input", { placeholder: "Tên session (chữ không dấu, số, - và _), vd: ho-tro" });
-    const err = errBox();
-    const create = async (ev) => {
-      ev.preventDefault();
-      err.textContent = "";
-      const slug = slugInput.value.trim();
-      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(slug)) { err.textContent = "Tên session chỉ gồm chữ không dấu, số, - và _, tối đa 64 ký tự."; return; }
-      try {
-        const made = await api("POST", "/api/sessions", { slug });
-        toast(made.created ? 'Đã tạo session "' + slug + '"' : 'Session "' + slug + '" đã có sẵn');
-        slugInput.value = "";
-        load();
-      } catch (e) { showErr(err, e); }
-    };
     const box = h("div", {}, "Đang tải...");
     root.append(h("h2", {}, "Sessions"),
-      h("form", { onsubmit: create }, field("Tạo session mới", slugInput), err, h("div", { class: "row" }, h("button", { type: "submit" }, "Tạo session"))),
-      h("h2", {}, "Các session"), box);
+      h("p", { class: "hint" }, "Mọi phòng chat. User tự tạo phòng ở trang /chat; ở đây chỉ xem, mở và xóa."), box);
     async function load() {
     try {
       const items = arr(await api("GET", "/api/sessions"), "GET /api/sessions", ["slug", "conversationId"]);
@@ -163,11 +156,14 @@
       if (!items.length) box.append(h("p", { class: "empty" }, "Chưa có session nào."));
       for (const it of items) {
         const slug = it.slug;
+        const owner = it.ownerName ?? it.ownerId ?? "admin (phòng cũ)";
         box.append(h("div", { class: "item" },
-          h("div", { class: "meta" }, h("div", { class: "name" }, slug),
-            h("div", { class: "sub" }, "conversation: " + it.conversationId)),
+          h("div", { class: "meta" }, h("div", { class: "name" }, it.title || slug),
+            h("div", { class: "sub" }, "slug: " + slug + " · chủ phòng: " + owner + " · " + (it.memberCount ?? 0) + " thành viên" +
+              (it.createdAt ? " · tạo lúc " + when(it.createdAt) : ""))),
           h("div", { class: "actions" },
             h("a", { class: "btn", href: "/chat?session=" + enc(slug), target: "_blank" }, "Mở chat"),
+            h("button", { class: "ghost", onclick: () => openLog(slug, it.title) }, "Log"),
             h("button", { class: "danger", onclick: async () => {
               if (!confirm('Xóa session "' + slug + '"? Mọi người trong phòng sẽ bị ngắt và các lời nhắc của phòng bị hủy. ' +
                 "Nội dung chat vẫn còn trong file data/session.sqlite cho đến khi bạn tắt server và chạy npm run purge-chats.")) return;
@@ -180,110 +176,111 @@
     await load();
   }
 
-  // ---------- Chat ids (called widgets in the API) ----------
-  async function renderWidget(root) {
-    root.append(h("h2", {}, "Chat & Widget"),
-      h("p", { class: "hint" }, "Link chat và mã nhúng của cùng một mã chat cho quyền như nhau: ai có một trong hai đều chat được trong các session đã chọn, và chỉ trong đó."));
+  // ---------- Users ----------
+  async function renderUsers(root) {
     const list = h("div", {}, "Đang tải...");
+    const issued = h("div", {}); // the token box, shown after create / rotate
+    const showToken = (id, token) => {
+      const link = location.origin + "/chat?token=" + enc(token);
+      issued.replaceChildren(h("div", { class: "card token-box" },
+        h("h2", {}, "Token của " + id),
+        h("p", { class: "hint" }, "Token chỉ hiện một lần."),
+        field("Token", h("input", { value: token, readonly: true })),
+        field("Link chat", h("input", { value: link, readonly: true })),
+        h("div", { class: "row" },
+          h("button", { onclick: () => copyText(token, "token") }, "Chép token"),
+          h("button", { class: "ghost", onclick: () => copyText(link, "link chat") }, "Chép link"),
+          h("button", { class: "ghost", onclick: () => issued.replaceChildren() }, "Đóng"))));
+      issued.scrollIntoView?.();
+    };
 
-    // Look of the embed code; only used when copying.
-    const title = h("input", { value: "Trợ lý AI" });
-    const name = h("input", { placeholder: "Tên hiển thị mặc định (tùy chọn)" });
-    const color = h("input", { type: "color", value: "#2563eb" });
-    const position = h("select", {},
-      h("option", { value: "right" }, "Dưới phải"), h("option", { value: "left" }, "Dưới trái"));
-    const esc = (v) => String(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-    function snippet(w) {
-      const attrs = [["data-widget-id", w.id], ["data-name", name.value.trim()], ["data-title", title.value.trim()],
-        ["data-position", position.value], ["data-color", color.value]];
-      return `<script src="${location.origin}/widget.js" ` +
-        attrs.filter(([, v]) => v).map(([k, v]) => `${k}="${esc(v)}"`).join(" ") + " defer></" + "script>";
-    }
-    async function copyText(text, what) {
-      try { await navigator.clipboard.writeText(text); toast("Đã chép " + what); }
-      catch { window.prompt("Hãy nhấn Ctrl+C để chép " + what, text); }
-    }
-    const chatLink = (w) => location.origin + "/chat?id=" + enc(w.id);
-    const checks = (slugs, checked) => h("div", { class: "checks" }, slugs.map((slug) =>
-      h("label", { class: "inline" }, h("input", { type: "checkbox", value: slug, checked: checked.includes(slug) }), slug)));
-    const picked = (box) => [...box.querySelectorAll("input")].filter((i) => i.checked).map((i) => i.value);
-
-    const sessionSlugs = async () => arr(await api("GET", "/api/sessions"), "GET /api/sessions", ["slug"]).map((s) => s.slug);
-    /** The ticked sessions that still exist: the server would create the others again. Says which are gone. */
-    async function pickedNow(box) {
-      const slugs = await sessionSlugs();
-      const gone = picked(box).filter((s) => !slugs.includes(s));
-      return { chosen: picked(box).filter((s) => slugs.includes(s)), note: gone.length ? ". Đã bỏ session không còn nữa: " + gone.join(", ") : "" };
-    }
-    // Chat id -> its checkboxes and what was saved then, so a reload of the list keeps ticks that are not saved yet.
-    const rows = new Map();
+    const note = h("input", { placeholder: "Ghi chú, chỉ admin thấy (vd: Tuấn phòng sale)", maxlength: "200" });
+    const createErr = errBox();
+    const create = async (ev) => {
+      ev.preventDefault();
+      createErr.textContent = "";
+      try {
+        const made = await api("POST", "/api/users", { note: note.value.trim() });
+        if (!made || !made.id || !made.token) throw new Error('POST /api/users: thiếu "id" hoặc "token"');
+        note.value = "";
+        showToken(made.id, made.token);
+        load();
+      } catch (e) { showErr(createErr, e); }
+    };
 
     async function load() {
       try {
-        const [items, slugs] = await Promise.all([
-          api("GET", "/api/widgets").then((d) => arr(d, "GET /api/widgets", ["id", "name", "sessions"])),
-          sessionSlugs(),
-        ]);
-        boxes.replaceChildren(slugs.length ? checks(slugs, picked(boxes)) : h("p", { class: "empty" }, "Chưa có session nào, hãy nhập session mới bên dưới."));
+        const items = arr(await api("GET", "/api/users"), "GET /api/users", ["id"]);
         list.replaceChildren();
-        if (!items.length) list.append(h("p", { class: "empty" }, "Chưa có mã chat nào."));
-        for (const w of items) {
-          const old = rows.get(w.id);
-          const edited = old && picked(old.box).join() !== old.saved;
-          const mine = checks(slugs, edited ? picked(old.box) : w.sessions);
-          rows.set(w.id, { box: mine, saved: slugs.filter((s) => w.sessions.includes(s)).join() });
-          const save = async () => {
-            try {
-              const { chosen, note } = await pickedNow(mine);
-              if (!chosen.length) return toast("Hãy chọn ít nhất một session" + note);
-              await api("PUT", "/api/widgets/" + enc(w.id), { sessions: chosen });
-              toast("Đã lưu " + w.name + note);
-              load();
-            } catch (e) { toast(e.message); }
+        if (!items.length) list.append(h("p", { class: "empty" }, "Chưa có user nào."));
+        for (const u of items) {
+          const rooms = u.ownedSessions ?? 0;
+          const noteInput = h("input", { value: u.note || "", maxlength: "200", placeholder: "Ghi chú" });
+          const saveNote = async () => {
+            const v = noteInput.value.trim();
+            if (v === (u.note || "")) return;
+            try { await api("PUT", "/api/users/" + enc(u.id), { note: v }); u.note = v; toast("Đã lưu ghi chú của " + u.id); }
+            catch (e) { toast(e.message); }
           };
-          list.append(h("div", { class: "item stack" },
-            h("div", { class: "meta" }, h("div", { class: "name" }, w.name),
-              h("a", { class: "sub", href: chatLink(w), target: "_blank" }, chatLink(w)), mine),
+          noteInput.addEventListener("change", saveNote);
+          noteInput.addEventListener("keydown", (e) => { if (e.key === "Enter") noteInput.blur(); });
+          list.append(h("div", { class: "item" },
+            h("div", { class: "meta grow" },
+              h("div", { class: "name" }, h("code", {}, u.id), " ", u.name ? u.name : h("span", { class: "hint" }, "chưa đặt tên")),
+              h("div", { class: "sub" }, rooms + " phòng làm chủ" + (u.createdAt ? " · tạo lúc " + when(u.createdAt) : "")),
+              noteInput),
             h("div", { class: "actions" },
-              h("button", { onclick: save }, "Lưu"),
-              h("button", { class: "ghost", onclick: () => copyText(chatLink(w), "link chat") }, "Chép link chat"),
-              h("button", { class: "ghost", onclick: () => copyText(snippet(w), "mã nhúng") }, "Chép mã nhúng"),
-              h("a", { class: "btn ghost", href: "/widget-demo?widget=" + enc(w.id), target: "_blank" }, "Mở widget demo"),
+              h("button", { class: "ghost", onclick: () => copyText(u.id, "user id") }, "Chép id"),
+              h("button", { class: "ghost", onclick: async () => {
+                if (!confirm("Cấp lại token cho " + u.id + "? Token cũ ngừng hoạt động ngay.")) return;
+                try {
+                  const d = await api("POST", "/api/users/" + enc(u.id) + "/token");
+                  if (!d || !d.token) throw new Error('POST /api/users/:id/token: thiếu "token"');
+                  showToken(u.id, d.token);
+                } catch (e) { toast(e.message); }
+              } }, "Cấp lại token"),
               h("button", { class: "danger", onclick: async () => {
-                if (!confirm("Xóa mã chat " + w.name + "? Link chat và mã nhúng của nó sẽ ngừng hoạt động ngay.")) return;
-                try { await api("DELETE", "/api/widgets/" + enc(w.id)); load(); } catch (e) { toast(e.message); }
+                if (!confirm("Xóa user " + u.id + "? " + rooms + " phòng của user này sẽ bị xóa theo.")) return;
+                try {
+                  const d = await api("DELETE", "/api/users/" + enc(u.id));
+                  const n = d && Array.isArray(d.deletedSessions) ? d.deletedSessions.length : 0;
+                  toast("Đã xóa user " + u.id + (n ? ", " + n + " phòng" : ""));
+                  if (issued.textContent.includes(u.id)) issued.replaceChildren();
+                } catch (e) { toast(e.message); }
+                load();
               } }, "Xóa"))));
         }
       } catch (e) { list.replaceChildren(); const b = errBox(); showErr(b, e); list.append(b); }
     }
 
-    // Create form: tick existing sessions and/or type new slugs (comma or space separated).
-    const wname = h("input", { placeholder: "vd: Website bán cà phê" });
-    const boxes = h("div", {});
-    const extra = h("input", { placeholder: "Session mới (cách nhau bằng dấu phẩy), vd: khach-hang, ho-tro" });
-    const createErr = errBox();
-    const create = h("button", { onclick: async () => {
-      createErr.textContent = "";
-      const typed = extra.value.split(/[\s,]+/).filter(Boolean);
-      if (!wname.value.trim()) { createErr.textContent = "Cần nhập tên."; return; }
-      try {
-        const { chosen, note } = await pickedNow(boxes);
-        const sessions = [...chosen, ...typed];
-        if (!sessions.length) { createErr.textContent = "Hãy chọn ít nhất một session" + note + "."; return; }
-        await api("POST", "/api/widgets", { name: wname.value.trim(), sessions });
-        toast("Đã tạo mã chat" + note);
-        wname.value = extra.value = "";
-        boxes.replaceChildren();
-        load();
-      } catch (e) { showErr(createErr, e); }
-    } }, "Tạo mã chat");
+    root.append(h("h2", {}, "Users"),
+      h("p", { class: "hint" }, "Mỗi người một user id (công khai, dùng để được mời vào phòng) và một token (bí mật, để đăng nhập /chat). User tự đặt tên khi vào /chat."),
+      h("form", { onsubmit: create }, field("Tạo user", note), createErr, h("div", { class: "row" }, h("button", { type: "submit" }, "Tạo user"))),
+      issued, h("h2", {}, "Các user"), list);
+    await load();
+  }
 
-    root.append(h("h2", {}, "Tạo mã chat"), field("Tên", wname), field("Các session cho phép", boxes),
-      field("Thêm session mới", extra), createErr, h("div", { class: "row" }, create),
-      h("h2", {}, "Giao diện của mã nhúng"), field("Tiêu đề", title), field("Tên người dùng mặc định", name),
-      field("Màu chủ đạo", color), field("Vị trí", position),
-      h("h2", {}, "Các mã chat"), list);
-    load();
+  // ---------- Logs (pi-durable reports) ----------
+  async function renderLogs(root) {
+    const box = h("div", {}, "Đang tải...");
+    root.append(h("h2", {}, "Logs"),
+      h("p", { class: "hint" }, "Báo lỗi hệ thống của pi-durable (200 dòng mới nhất). Lỗi model và tool của từng phòng xem bằng nút Log ở tab Sessions."),
+      h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => load() }, "Tải lại")), box);
+    async function load() {
+      try {
+        const d = await api("GET", "/api/logs?limit=200");
+        const items = arr(d && d.items, "GET /api/logs", ["at", "kind", "message"]);
+        box.replaceChildren(items.length
+          ? h("table", { class: "logs" },
+            h("thead", {}, h("tr", {}, h("th", {}, "Thời gian"), h("th", {}, "Loại"), h("th", {}, "Phòng"), h("th", {}, "Nội dung"))),
+            h("tbody", {}, items.map((it) => h("tr", {},
+              h("td", { class: "nowrap" }, when(it.at)), h("td", {}, it.kind),
+              h("td", {}, it.slug ? h("a", { href: "#logs", class: "room-link", onclick: (e) => { e.preventDefault(); openLog(it.slug, it.title); } }, it.title || it.slug) : "—"),
+              h("td", { class: "msg" }, it.message)))))
+          : h("p", { class: "empty" }, "Chưa có lỗi nào."));
+      } catch (e) { const b = errBox(); showErr(b, e); box.replaceChildren(b); }
+    }
+    await load();
   }
 
   // ---------- AGENTS.md ----------
@@ -659,7 +656,7 @@
   }
 
   // ---------- tabs ----------
-  const tabs = { sessions: renderSessions, widget: renderWidget, agents: renderAgents, skills: renderSkills,
+  const tabs = { sessions: renderSessions, users: renderUsers, logs: renderLogs, agents: renderAgents, skills: renderSkills,
     mcp: renderMcp, models: renderModels, hooks: renderHooks, tools: renderTools, reminders: renderReminders };
 
   let shown = 0;
@@ -667,12 +664,12 @@
     if (!tabs[tab]) tab = "sessions";
     for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("active", b.dataset.tab === tab);
     view.replaceChildren();
+    closeLog();
     if (location.hash !== "#" + tab) history.replaceState(null, "", "#" + tab);
     const turn = ++shown;
     if (loginFailed) login = null;
     try {
       await (login || signIn());
-      await (mounting ??= mountChat());
     } catch (e) {
       if (turn === shown) { const b = errBox(); showErr(b, e); view.replaceChildren(b); }
       return;

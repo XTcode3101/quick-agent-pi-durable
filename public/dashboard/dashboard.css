@@ -54,10 +54,22 @@ label.inline input { width: auto; }
 pre { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
 .card { border: 1px solid var(--border); border-radius: 8px; padding: 4px 14px 14px; margin-top: 16px; }
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
-  /* stay clear of the chat panel (360px wide + 20px margin, bottom right) on desktop widths */
-  width: max-content; max-width: clamp(220px, calc(100vw - 800px), 560px); background: var(--fg); color: var(--bg);
+  width: max-content; max-width: min(560px, calc(100vw - 32px)); background: var(--fg); color: var(--bg);
   padding: 8px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 #toast.show { opacity: 1; }
+.item .meta.grow { flex: 1; }
+.item .meta input { margin-top: 6px; }
+.token-box input { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+table.logs { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.logs th, table.logs td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+table.logs th { color: var(--muted); font-weight: 600; }
+table.logs td.nowrap { white-space: nowrap; }
+table.logs td.msg { white-space: pre-wrap; overflow-wrap: anywhere; }
+.overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .4); display: flex; align-items: flex-start;
+  justify-content: center; padding: 40px 16px; z-index: 10; overflow-y: auto; }
+.dialog { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 4px 16px 16px;
+  width: 100%; max-width: 900px; }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 /* Phones: the buttons go below the text instead of squeezing it. */
 @media (max-width: 600px) {
   .item { flex-wrap: wrap; }
